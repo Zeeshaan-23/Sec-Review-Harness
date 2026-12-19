@@ -1,1 +1,1 @@
-"""LLM provider clients for Gemini, Groq, and local Ollama."""
+"""LLM provider clients for Gemini and Groq."""

@@ -1,0 +1,9 @@
+CaterCart Invoice #3
+Customer: Shaik Zeeshaan Suhail
+----------------------------------------
+Assorted Tartlet Box x1 @ $54.00
+Grilled Paneer Tikka Platter x1 @ $79.00
+----------------------------------------
+Subtotal: $133.00
+Coupon (WELCOME10): -$13.30
+Total: $119.70

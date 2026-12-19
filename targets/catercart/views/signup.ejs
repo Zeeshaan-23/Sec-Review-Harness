@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sign up - CaterCart</title>
+  <link rel="stylesheet" href="/public/style.css">
+</head>
+<body>
+  <header>
+    <nav>
+      <a class="brand" href="/menu">CaterCart</a>
+      <a href="/menu">Menu</a>
+    </nav>
+    <div><a href="/login">Log in</a></div>
+  </header>
+  <main>
+    <h1>Create account</h1>
+    <% if (error) { %>
+      <div class="error"><%= error %></div>
+    <% } %>
+    <form method="post" action="/signup" class="stack card">
+      <input type="hidden" name="next" value="<%= nextPath %>">
+      <label>Name
+        <input type="text" name="name" value="<%= values.name %>" minlength="2" maxlength="80" required>
+      </label>
+      <label>Email
+        <input type="email" name="email" value="<%= values.email %>" required autocomplete="email">
+      </label>
+      <label>Password (min 8 characters)
+        <input type="password" name="password" minlength="8" maxlength="128" required autocomplete="new-password">
+      </label>
+      <button class="btn" type="submit">Create account</button>
+    </form>
+    <p>Already have an account? <a href="/login">Log in</a></p>
+  </main>
+</body>
+</html>

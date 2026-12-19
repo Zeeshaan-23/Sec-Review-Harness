@@ -1,0 +1,8 @@
+CaterCart Invoice #2
+Customer: Admin
+----------------------------------------
+Assorted Tartlet Box x1 @ $54.00
+----------------------------------------
+Subtotal: $54.00
+Discount: $0.00
+Total: $54.00

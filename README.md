@@ -17,7 +17,7 @@ A hand-built Python 3.12 security review agent that inspects vulnerable web-app 
    ```powershell
    Copy-Item .env.example .env
    ```
-   Fill in `GEMINI_API_KEY`, `GROQ_API_KEY`, and/or `OLLAMA_MODEL` in `.env`.
+   Fill in `GEMINI_API_KEY` and/or `GROQ_API_KEY` in `.env`.
 4. Run the smoke tests:
    ```powershell
    pytest

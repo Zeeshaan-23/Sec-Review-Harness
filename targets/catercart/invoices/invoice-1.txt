@@ -1,0 +1,8 @@
+CaterCart Invoice #1
+Customer: Maya Patel
+----------------------------------------
+Mediterranean Mezze Tray x2 @ $48.00
+----------------------------------------
+Subtotal: $96.00
+Coupon (WELCOME10): -$9.60
+Total: $86.40
