@@ -13,7 +13,7 @@ Rules for you (the coding assistant):
 - After writing code, explain each file in plain language, as if teaching a 3rd-year student.
 - Never send code to any service except the configured LLM providers.
 - The agent only reads files inside targets/. It never runs, edits or network-scans targets.
-- Free tiers only: Gemini API, Groq, local Ollama. Keys come from .env, never hardcoded.
+- Free tiers only: Gemini API, Groq. Keys come from .env, never hardcoded.
 
 The finding schema, the 14 vulnerability classes and the match rule are in
 docs/SCORING.md. Follow them exactly.

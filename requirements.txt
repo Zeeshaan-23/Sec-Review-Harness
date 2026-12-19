@@ -1,6 +1,5 @@
 google-genai
-groq
-ollama
+openai
 pydantic
 pyyaml
 python-dotenv
