@@ -1,0 +1,9 @@
+google-genai
+groq
+ollama
+pydantic
+pyyaml
+python-dotenv
+pandas
+streamlit
+pytest
