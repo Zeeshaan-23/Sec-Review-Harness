@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title><%= item.name %> - CaterCart</title>
+  <link rel="stylesheet" href="/public/style.css">
+</head>
+<body>
+  <header>
+    <nav>
+      <a class="brand" href="/menu">CaterCart</a>
+      <a href="/menu">Menu</a>
+      <% if (user) { %>
+        <a href="/cart">Cart (<%= cartCount %>)</a>
+        <a href="/orders">Orders</a>
+        <% if (user.role === "admin") { %>
+          <a href="/admin">Admin</a>
+        <% } %>
+      <% } %>
+    </nav>
+    <div>
+      <% if (user) { %>
+        <span style="margin-right:0.75rem;"><%= user.name %></span>
+        <form method="post" action="/logout"><button class="link-btn" type="submit">Log out</button></form>
+      <% } else { %>
+        <a href="/login">Log in</a>
+        <a href="/signup">Sign up</a>
+      <% } %>
+    </div>
+  </header>
+  <main>
+    <p><a href="/menu">&larr; Back to menu</a></p>
+    <div class="card">
+      <div class="meta"><%= item.category %></div>
+      <h1><%= item.name %></h1>
+      <p><%= item.description %></p>
+      <div class="price"><%= formatMoney(item.price_cents) %></div>
+      <form method="post" action="/cart/items" class="inline-form">
+        <input type="hidden" name="item_id" value="<%= item.id %>">
+        <label>Qty
+          <input type="number" name="quantity" value="1" min="1" max="100" style="width:72px;">
+        </label>
+        <button class="btn" type="submit">Add to cart</button>
+      </form>
+    </div>
+
+    <section class="card" style="margin-top:1.25rem;">
+      <h2>Reviews (<%= reviews.length %>)</h2>
+      <% if (error) { %>
+        <div class="error"><%= error %></div>
+      <% } %>
+      <% if (user) { %>
+        <form method="post" action="/menu/<%= item.id %>/reviews" class="stack" style="margin-bottom:1rem;">
+          <label>Rating
+            <select name="rating" required>
+              <option value="5">5 - Excellent</option>
+              <option value="4">4 - Good</option>
+              <option value="3">3 - Okay</option>
+              <option value="2">2 - Fair</option>
+              <option value="1">1 - Poor</option>
+            </select>
+          </label>
+          <label>Review
+            <textarea name="body" rows="3" maxlength="500" required></textarea>
+          </label>
+          <button class="btn" type="submit">Post review</button>
+        </form>
+      <% } else { %>
+        <p><a href="/login?next=<%= encodeURIComponent('/menu/' + item.id) %>">Log in</a> to leave a review.</p>
+      <% } %>
+
+      <% if (reviews.length === 0) { %>
+        <p class="meta">No reviews yet.</p>
+      <% } else { %>
+        <% reviews.forEach((review) => { %>
+          <div class="review">
+            <strong><%= review.author_name %></strong>
+            <span class="meta">&middot; <%= review.rating %>/5 &middot; <%= review.created_at %></span>
+            <p><%= review.body %></p>
+          </div>
+        <% }) %>
+      <% } %>
+    </section>
+  </main>
+</body>
+</html>

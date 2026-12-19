@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Cart - CaterCart</title>
+  <link rel="stylesheet" href="/public/style.css">
+</head>
+<body>
+  <header>
+    <nav>
+      <a class="brand" href="/menu">CaterCart</a>
+      <a href="/menu">Menu</a>
+      <a href="/cart">Cart (<%= cartCount %>)</a>
+      <a href="/orders">Orders</a>
+      <% if (user && user.role === "admin") { %>
+        <a href="/admin">Admin</a>
+      <% } %>
+    </nav>
+    <div>
+      <span style="margin-right:0.75rem;"><%= user.name %></span>
+      <form method="post" action="/logout"><button class="link-btn" type="submit">Log out</button></form>
+    </div>
+  </header>
+  <main>
+    <h1>Your Cart</h1>
+    <% if (error) { %>
+      <div class="error"><%= error %></div>
+    <% } %>
+    <% if (lines.length === 0) { %>
+      <p>Your cart is empty. <a href="/menu">Browse the menu</a>.</p>
+    <% } else { %>
+      <table>
+        <thead>
+          <tr><th>Item</th><th>Qty</th><th>Unit Price</th><th>Line Total</th><th></th></tr>
+        </thead>
+        <tbody>
+          <% lines.forEach((line) => { %>
+            <tr>
+              <td><a href="/menu/<%= line.item_id %>"><%= line.name %></a></td>
+              <td><%= line.quantity %></td>
+              <td><%= formatMoney(line.price_cents) %></td>
+              <td><%= formatMoney(line.price_cents * line.quantity) %></td>
+              <td>
+                <form method="post" action="/cart/items/<%= line.item_id %>/remove">
+                  <button class="btn secondary" type="submit">Remove</button>
+                </form>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+      <p><strong>Subtotal: <%= formatMoney(subtotalCents) %></strong></p>
+      <form method="post" action="/orders" class="stack card">
+        <label>Coupon code (optional)
+          <input type="text" name="coupon_code" value="<%= couponCode %>" maxlength="32" placeholder="WELCOME10">
+        </label>
+        <button class="btn" type="submit">Place order</button>
+      </form>
+    <% } %>
+  </main>
+</body>
+</html>

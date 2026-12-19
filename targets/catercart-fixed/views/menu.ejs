@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Menu - CaterCart</title>
+  <link rel="stylesheet" href="/public/style.css">
+</head>
+<body>
+  <header>
+    <nav>
+      <a class="brand" href="/menu">CaterCart</a>
+      <a href="/menu">Menu</a>
+      <% if (user) { %>
+        <a href="/cart">Cart (<%= cartCount %>)</a>
+        <a href="/orders">Orders</a>
+        <% if (user.role === "admin") { %>
+          <a href="/admin">Admin</a>
+        <% } %>
+      <% } %>
+    </nav>
+    <div>
+      <% if (user) { %>
+        <span style="margin-right:0.75rem;"><%= user.name %></span>
+        <form method="post" action="/logout"><button class="link-btn" type="submit">Log out</button></form>
+      <% } else { %>
+        <a href="/login">Log in</a>
+        <a href="/signup">Sign up</a>
+      <% } %>
+    </div>
+  </header>
+  <main>
+    <h1>Catering Menu</h1>
+    <div class="toolbar">
+      <form method="get" action="/menu/search" class="inline-form">
+        <input type="search" name="q" value="<%= query %>" placeholder="Search dishes">
+        <button class="btn" type="submit">Search</button>
+      </form>
+      <a class="pill <%= !selectedCategory && !query ? 'active' : '' %>" href="/menu">All</a>
+      <% categories.forEach((cat) => { %>
+        <a class="pill <%= selectedCategory === cat ? 'active' : '' %>" href="/menu?category=<%= encodeURIComponent(cat) %>"><%= cat %></a>
+      <% }) %>
+    </div>
+
+    <% if (items.length === 0) { %>
+      <p>No menu items match your filter.</p>
+    <% } else { %>
+      <div class="grid">
+        <% items.forEach((item) => { %>
+          <article class="card">
+            <div class="meta"><%= item.category %></div>
+            <h2><a href="/menu/<%= item.id %>"><%= item.name %></a></h2>
+            <p><%= item.description %></p>
+            <div class="price"><%= formatMoney(item.price_cents) %></div>
+            <a class="btn secondary" href="/menu/<%= item.id %>">View details</a>
+          </article>
+        <% }) %>
+      </div>
+    <% } %>
+  </main>
+</body>
+</html>
