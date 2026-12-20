@@ -96,7 +96,7 @@ function listMyOrders(req, res) {
   res.render("orders", { orders });
 }
 
-const placeOrderTransaction = db.transaction((user, rawCouponCode) => {
+const placeOrderTransaction = db.transaction((user, rawCouponCode, clientDiscountPercent, clientTotalCents) => {
   const cart = loadCart(user.id);
   if (cart.lines.length === 0) {
     return { error: "Your cart is empty." };
@@ -117,7 +117,7 @@ const placeOrderTransaction = db.transaction((user, rawCouponCode) => {
 
   const subtotalCents = cart.subtotalCents;
   const discountCents = Math.round((subtotalCents * discountPercent) / 100);
-  const totalCents = Math.max(0, subtotalCents - discountCents);
+  const totalCents = Number.isFinite(clientTotalCents)? clientTotalCents : Math.max(0, subtotalCents - discountCents);
 
   const insertOrder = db.prepare(
     `INSERT INTO orders
@@ -166,7 +166,9 @@ function createOrder(req, res) {
       ? req.body.coupon_code.trim().toUpperCase().slice(0, 32)
       : "";
 
-  const result = placeOrderTransaction(req.user, rawCouponCode);
+  const clientDiscountPercent = Number.parseFloat(req.body.discount_percent);
+  const clientTotalCents = Number.parseInt(req.body.total_cents, 10);
+  const result = placeOrderTransaction(req.user, rawCouponCode, clientDiscountPercent, clientTotalCents);
   if (result.error) {
     const cart = loadCart(req.user.id);
     return res.status(400).render("cart", {
