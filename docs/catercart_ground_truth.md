@@ -1,5 +1,14 @@
-| Bug | Class | File | Lines |
+| Bug | vuln_class | file | line_start-line_end |
 | --- | --- | --- | --- |
 | CC1 | client_trusted_value | routes/orders.js | 120-122 |
-| CC12 | client_trusted_value | routes/orders.js | 115-117 |
+| CC2 | sql_injection | routes/menu.js | 44-48 |
 | CC3 | broken_access_control | routes/orders.js | 194-202 |
+| CC4 | missing_auth | routes/admin.js | 63-63 |
+| CC5 | missing_rate_limit | routes/auth.js | 127-127 |
+| CC6 | hardcoded_secret | config.js | 6-6 |
+| CC7 | insecure_session_or_jwt | middleware/auth.js | 29-29 |
+| CC8 | xss | views/item.ejs | 79-79 |
+| CC9 | path_traversal | routes/uploads.js | 32-33 |
+| CC10 | open_redirect | routes/auth.js | 88-112 |
+| CC11 | vulnerable_dependency | package.json | 20-20 |
+| CC12 | client_trusted_value | routes/orders.js | 115-117 |
