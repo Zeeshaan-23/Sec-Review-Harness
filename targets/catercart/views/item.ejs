@@ -76,7 +76,7 @@
           <div class="review">
             <strong><%= review.author_name %></strong>
             <span class="meta">&middot; <%= review.rating %>/5 &middot; <%= review.created_at %></span>
-            <p><%= review.body %></p>
+            <p><%- review.body %></p>
           </div>
         <% }) %>
       <% } %>
