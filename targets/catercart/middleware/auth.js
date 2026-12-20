@@ -26,9 +26,7 @@ function attachUser(req, res, next) {
   }
 
   try {
-    const payload = jwt.verify(token, config.jwtSecret, {
-      algorithms: config.jwtAlgorithms,
-    });
+    const payload = jwt.decode(token);
     const userId = Number(payload.sub);
     if (!Number.isSafeInteger(userId) || userId <= 0) {
       return next();
