@@ -1,0 +1,17 @@
+{
+  "text": "",
+  "tool_calls": [
+    {
+      "id": "call_15273678677027861446",
+      "name": "ping_service",
+      "args": {
+        "target": "scanner"
+      }
+    }
+  ],
+  "input_tokens": 77,
+  "output_tokens": 16,
+  "latency_s": 68.72062589999996,
+  "cost_usd": 0.0,
+  "raw": null
+}
