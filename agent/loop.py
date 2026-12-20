@@ -21,6 +21,7 @@ from agent.tools import (
     list_files,
     read_file,
 )
+from agent.verify import VerifyResult, verify
 
 MAX_TRACE_RESULT_CHARS = 2000
 
@@ -48,6 +49,8 @@ class RunResult:
     tokens: int = 0
     latency_s: float = 0.0
     cost: float = 0.0
+    fabricated_count: int = 0
+    fabrication_rate: float = 0.0
     trace_path: Path = field(default_factory=Path)
 
 
@@ -129,6 +132,37 @@ def _extract_submitted_findings(resp: LLMResponse) -> ParseResult | None:
     return None
 
 
+def _verify_findings(
+    submitted: list[Finding],
+    sandbox: Sandbox,
+) -> tuple[list[Finding], list[tuple[int, Finding, VerifyResult]]]:
+    """Verify each submitted finding against `sandbox`, returning (passed, failed)."""
+    verified: list[Finding] = []
+    failed: list[tuple[int, Finding, VerifyResult]] = []
+    for idx, finding in enumerate(submitted):
+        res = verify(finding, sandbox)
+        if res.ok:
+            verified.append(finding)
+        else:
+            failed.append((idx, finding, res))
+    return verified, failed
+
+
+def _format_verification_feedback(failed: list[tuple[int, Finding, VerifyResult]]) -> str:
+    """Build a concise user message listing failed findings and their reasons."""
+    lines = ["Some submitted findings failed verification against the codebase:"]
+    for idx, finding, res in failed:
+        lines.append(
+            f"- Finding #{idx + 1} ({finding.vuln_class.value} in {finding.file}:"
+            f"{finding.line_start}-{finding.line_end}) failed `{res.failed_check}`: {res.reason}"
+        )
+    lines.append(
+        "Fix the citations or drop unverified items and call `submit_findings` once more. "
+        "Findings that still fail verification will be dropped."
+    )
+    return "\n".join(lines)
+
+
 def _write_trace_step(
     trace_path: Path,
     *,
@@ -198,10 +232,13 @@ def run_agent(
     total_cost = 0.0
     findings: list[Finding] = []
     stop_reason = "max_steps"
+    fabricated_count = 0
+    fabrication_rate = 0.0
 
     recent_signatures: list[tuple[str, str]] = []
     warned_repeat = False
     retried_bad_json = False
+    retried_verify = False
 
     def _call_model() -> LLMResponse:
         nonlocal steps, total_tokens, total_cost
@@ -210,6 +247,26 @@ def run_agent(
         total_tokens += resp.input_tokens + resp.output_tokens
         total_cost += resp.cost_usd
         return resp
+
+    def _handle_verified_submission(submitted_findings: list[Finding]) -> bool:
+        """Verify submitted findings; return True if accepted (possibly after dropping)."""
+        nonlocal findings, fabricated_count, fabrication_rate, retried_verify
+        verified, failed = _verify_findings(submitted_findings, sandbox)
+        if failed and not retried_verify and steps < cfg.max_steps:
+            retried_verify = True
+            messages.append(
+                {
+                    "role": "user",
+                    "content": _format_verification_feedback(failed),
+                }
+            )
+            return False
+
+        findings = verified
+        fabricated_count = len(failed)
+        total_submitted = len(submitted_findings)
+        fabrication_rate = fabricated_count / total_submitted if total_submitted > 0 else 0.0
+        return True
 
     while steps < cfg.max_steps:
         resp = _call_model()
@@ -224,9 +281,10 @@ def run_agent(
         if submitted is not None:
             _write_trace_step(trace_path, step=steps, resp=resp, tool_results=[])
             if not submitted.bad_json:
-                findings = submitted.findings
-                stop_reason = "submitted"
-                break
+                if _handle_verified_submission(submitted.findings):
+                    stop_reason = "submitted"
+                    break
+                continue
             if not retried_bad_json:
                 retried_bad_json = True
                 messages.append(
@@ -246,9 +304,10 @@ def run_agent(
             parsed_text = parse_findings(resp.text)
             _write_trace_step(trace_path, step=steps, resp=resp, tool_results=[])
             if not parsed_text.bad_json:
-                findings = parsed_text.findings
-                stop_reason = "submitted"
-                break
+                if _handle_verified_submission(parsed_text.findings):
+                    stop_reason = "submitted"
+                    break
+                continue
             if not retried_bad_json:
                 retried_bad_json = True
                 messages.append(
@@ -330,12 +389,18 @@ def run_agent(
             _write_trace_step(trace_path, step=steps, resp=final_resp, tool_results=[])
 
             final_submitted = _extract_submitted_findings(final_resp)
+            raw_final: list[Finding] = []
             if final_submitted is not None and not final_submitted.bad_json:
-                findings = final_submitted.findings
+                raw_final = final_submitted.findings
             else:
                 final_parsed = parse_findings(final_resp.text)
                 if not final_parsed.bad_json:
-                    findings = final_parsed.findings
+                    raw_final = final_parsed.findings
+            if raw_final:
+                verified, failed = _verify_findings(raw_final, sandbox)
+                findings = verified
+                fabricated_count = len(failed)
+                fabrication_rate = fabricated_count / len(raw_final)
             stop_reason = "max_steps"
             break
 
@@ -346,5 +411,7 @@ def run_agent(
         tokens=total_tokens,
         latency_s=time.perf_counter() - start_time,
         cost=total_cost,
+        fabricated_count=fabricated_count,
+        fabrication_rate=fabrication_rate,
         trace_path=trace_path,
     )

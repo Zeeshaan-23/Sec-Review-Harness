@@ -275,3 +275,130 @@ def test_run_agent_stops_when_token_budget_exceeded(tmp_path: Path) -> None:
     assert result.stop_reason == "max_tokens"
     assert result.steps == 1
     assert result.tokens == 65
+
+
+def test_run_agent_verify_retry_succeeds(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    bad_citation = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "const secret = 'not-on-line-1';",
+        "severity": "high",
+        "explanation": "Hardcoded secret.",
+    }
+    fixed_citation = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "Hardcoded secret.",
+    }
+
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="First submit",
+                tool_calls=[
+                    {
+                        "id": "c1",
+                        "name": "submit_findings",
+                        "args": {"findings": [bad_citation]},
+                    }
+                ],
+            ),
+            LLMResponse(
+                text="Fixed submit",
+                tool_calls=[
+                    {
+                        "id": "c2",
+                        "name": "submit_findings",
+                        "args": {"findings": [fixed_citation]},
+                    }
+                ],
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="verify-retry-ok",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "submitted"
+    assert result.steps == 2
+    assert len(result.findings) == 1
+    assert result.fabricated_count == 0
+    assert result.fabrication_rate == 0.0
+    feedback_msg = client.recorded_messages[1][-1]["content"]
+    assert "failed verification" in feedback_msg
+    assert "evidence_match" in feedback_msg
+
+
+def test_run_agent_verify_retry_drops_still_failing_as_fabricated(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    valid_finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "Hardcoded secret.",
+    }
+    fabricated_finding = {
+        "vuln_class": "sql_injection",
+        "file": "missing.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "db.query(req.body.id)",
+        "severity": "critical",
+        "explanation": "Fabricated finding.",
+    }
+
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="First submit",
+                tool_calls=[
+                    {
+                        "id": "c1",
+                        "name": "submit_findings",
+                        "args": {"findings": [valid_finding, fabricated_finding]},
+                    }
+                ],
+            ),
+            LLMResponse(
+                text="Second submit still fabricated",
+                tool_calls=[
+                    {
+                        "id": "c2",
+                        "name": "submit_findings",
+                        "args": {"findings": [valid_finding, fabricated_finding]},
+                    }
+                ],
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="verify-retry-drop",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "submitted"
+    assert result.steps == 2
+    assert len(result.findings) == 1
+    assert result.findings[0].vuln_class == VulnClass.HARDCODED_SECRET
+    assert result.fabricated_count == 1
+    assert result.fabrication_rate == 0.5
+    feedback_msg = client.recorded_messages[1][-1]["content"]
+    assert "Finding #2" in feedback_msg
+    assert "file_exists" in feedback_msg
