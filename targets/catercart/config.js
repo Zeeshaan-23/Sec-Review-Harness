@@ -1,9 +1,8 @@
-const crypto = require("crypto");
 const path = require("path");
 require("dotenv").config({ path: path.resolve(__dirname, ".env") });
 
 const isProduction = process.env.NODE_ENV === "production";
-const jwtSecret = process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex");
+const jwtSecret = "cc-session-fb0d5fc2db64b22c9d387357";
 const port = Number(process.env.PORT) || 3000;
 const host = "127.0.0.1";
 const dbPath = process.env.DB_PATH || path.resolve(__dirname, "catercart.db");
