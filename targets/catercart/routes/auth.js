@@ -10,14 +10,6 @@ const { isValidEmail, safeNextOrDefault } = require("../lib/validation");
 const router = express.Router();
 const fallbackHash = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
 
-const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: "Too many login attempts. Please try again later.",
-});
-
 const signupLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 15,
@@ -132,7 +124,7 @@ function handleLogout(req, res) {
 router.get("/signup", renderSignup);
 router.post("/signup", signupLimiter, handleSignup);
 router.get("/login", renderLogin);
-router.post("/login", loginLimiter, handleLogin);
+router.post("/login", handleLogin);
 router.post("/logout", handleLogout);
 
 module.exports = router;
