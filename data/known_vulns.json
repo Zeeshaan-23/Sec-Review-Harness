@@ -1,0 +1,29 @@
+{
+  "npm": {
+    "lodash": {
+      "4.17.15": [
+        {
+          "cve": "CVE-2020-8203",
+          "severity": "high",
+          "summary": "Prototype pollution in lodash prior to 4.17.19 via zipObjectDeep."
+        },
+        {
+          "cve": "CVE-2021-23337",
+          "severity": "high",
+          "summary": "Command injection in lodash template prior to 4.17.21."
+        }
+      ]
+    }
+  },
+  "pypi": {
+    "pyyaml": {
+      "5.3": [
+        {
+          "cve": "CVE-2020-14343",
+          "severity": "critical",
+          "summary": "Arbitrary code execution via yaml.load with FullLoader in PyYAML < 5.4."
+        }
+      ]
+    }
+  }
+}
