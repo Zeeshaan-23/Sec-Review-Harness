@@ -78,14 +78,14 @@ function handleSignup(req, res) {
 }
 
 function renderLogin(req, res) {
-  const nextPath = safeNextOrDefault(req.query.next, "/menu");
+  const nextPath = req.query.next || "/menu";
   res.render("login", { error: null, email: "", nextPath });
 }
 
 function handleLogin(req, res) {
   const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
   const password = typeof req.body.password === "string" ? req.body.password : "";
-  const nextPath = safeNextOrDefault(req.body.next || req.query.next, "/menu");
+  const nextPath = req.body.next || req.query.next || "/menu";
 
   if (!isValidEmail(email) || password.length === 0 || password.length > 128) {
     return res.status(400).render("login", {
