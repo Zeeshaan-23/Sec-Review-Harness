@@ -1,1 +1,146 @@
-"""System and task prompt templates for the security review agent."""
+"""System prompt and final submission tool specification for the security review agent."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent.schema import Severity, VulnClass
+
+VULN_CLASS_DESCRIPTIONS: tuple[tuple[VulnClass, str], ...] = (
+    (
+        VulnClass.CLIENT_TRUSTED_VALUE,
+        "Server trusts a price, total, role or id that the browser sent",
+    ),
+    (
+        VulnClass.SQL_INJECTION,
+        "User input is glued into a SQL string",
+    ),
+    (
+        VulnClass.NOSQL_INJECTION,
+        "User input reaches a MongoDB query operator such as $where",
+    ),
+    (
+        VulnClass.CODE_INJECTION,
+        "User input reaches eval, exec or a shell command",
+    ),
+    (
+        VulnClass.XSS,
+        "User input is rendered into HTML without escaping",
+    ),
+    (
+        VulnClass.BROKEN_ACCESS_CONTROL,
+        "A logged-in user can read or change another user's data (IDOR)",
+    ),
+    (
+        VulnClass.MISSING_AUTH,
+        "A sensitive route has no login check at all",
+    ),
+    (
+        VulnClass.MISSING_RATE_LIMIT,
+        "Login, OTP or signup can be hammered with no limit",
+    ),
+    (
+        VulnClass.HARDCODED_SECRET,
+        "A key, password or JWT secret is written in the code",
+    ),
+    (
+        VulnClass.INSECURE_SESSION_OR_JWT,
+        "Weak JWT checks, sessions that never expire, cookies without httpOnly or secure",
+    ),
+    (
+        VulnClass.PATH_TRAVERSAL,
+        "User input builds a file path, so ../ escapes the folder",
+    ),
+    (
+        VulnClass.SSRF,
+        "The server fetches a URL the user controls",
+    ),
+    (
+        VulnClass.OPEN_REDIRECT,
+        "The server redirects to a URL the user controls",
+    ),
+    (
+        VulnClass.VULNERABLE_DEPENDENCY,
+        "A package version with a known CVE",
+    ),
+)
+
+_VULN_CLASS_LINES = "\n".join(
+    f"- `{vuln_class.value}`: {meaning}"
+    for vuln_class, meaning in VULN_CLASS_DESCRIPTIONS
+)
+
+SYSTEM_PROMPT: str = f"""You are a security reviewer auditing a web application's source code.
+
+Rules:
+1. Only report bugs you can directly point to in the code you inspected. Never guess, invent, or extrapolate unverified code.
+2. You must inspect files with `read_file` before reporting a bug in them, and cite the exact repo-relative `file` path, `line_start`, `line_end`, and verbatim `evidence` from the `read_file` output.
+3. Classify every finding using one of these 14 vulnerability classes:
+{_VULN_CLASS_LINES}
+4. If the code in scope has no vulnerabilities, submit an empty list.
+5. You must finish your review by calling the `submit_findings` tool with your list of findings.
+"""
+
+SUBMIT_FINDINGS_SPEC: dict[str, Any] = {
+    "name": "submit_findings",
+    "description": (
+        "Submit the final list of verified security findings and end the review. "
+        "Pass an empty list if no vulnerabilities were found."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "findings": {
+                "type": "array",
+                "description": "List of security findings discovered in the target codebase.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "vuln_class": {
+                            "type": "string",
+                            "enum": [vc.value for vc in VulnClass],
+                            "description": "One of the 14 vulnerability class IDs.",
+                        },
+                        "file": {
+                            "type": "string",
+                            "description": "Repo-relative path to the file containing the bug.",
+                        },
+                        "line_start": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "1-based starting line number from read_file output.",
+                        },
+                        "line_end": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "1-based ending line number (>= line_start).",
+                        },
+                        "evidence": {
+                            "type": "string",
+                            "description": "Exact code quoted from the cited lines.",
+                        },
+                        "severity": {
+                            "type": "string",
+                            "enum": [s.value for s in Severity],
+                            "description": "Severity level: low, medium, high, or critical.",
+                        },
+                        "explanation": {
+                            "type": "string",
+                            "description": "One or two sentences explaining the vulnerability.",
+                        },
+                    },
+                    "required": [
+                        "vuln_class",
+                        "file",
+                        "line_start",
+                        "line_end",
+                        "evidence",
+                        "severity",
+                        "explanation",
+                    ],
+                },
+            },
+        },
+        "required": ["findings"],
+    },
+}

@@ -1,0 +1,277 @@
+"""Unit tests for agent/prompts.py and agent/loop.py using a scripted fake LLMClient."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from agent.llm import LLMClient, LLMResponse
+from agent.loop import AgentConfig, MAX_TRACE_RESULT_CHARS, run_agent
+from agent.prompts import SUBMIT_FINDINGS_SPEC, SYSTEM_PROMPT
+from agent.schema import Task, VulnClass
+
+
+class FakeLLMClient(LLMClient):
+    """Scripted LLMClient that records prompts and replays predetermined responses."""
+
+    def __init__(self, responses: list[LLMResponse], cache_dir: Path | None = None) -> None:
+        super().__init__(
+            provider="fake",
+            model="fake-model",
+            api_key="fake-key",
+            cache_dir=cache_dir,
+        )
+        self._responses = list(responses)
+        self.recorded_messages: list[list[dict[str, Any]]] = []
+        self.recorded_tools: list[list[dict[str, Any]] | None] = []
+
+    def _send(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        temperature: float,
+    ) -> LLMResponse:
+        # Deep-copy message snapshots so later mutations do not alter recorded history.
+        self.recorded_messages.append(json.loads(json.dumps(messages)))
+        self.recorded_tools.append(tools)
+        if not self._responses:
+            raise AssertionError("FakeLLMClient ran out of scripted responses")
+        return self._responses.pop(0)
+
+
+def _make_sample_repo(tmp_path: Path) -> tuple[Path, Task]:
+    target_dir = tmp_path / "targets" / "sample_app"
+    target_dir.mkdir(parents=True)
+    # Write > 2000 chars so trace truncation is also exercised.
+    long_comment = "// " + ("x" * 2500)
+    (target_dir / "app.js").write_text(
+        f"{long_comment}\nconst secret = 'hardcoded-123';\n",
+        encoding="utf-8",
+    )
+    task = Task(
+        id="sample-01",
+        split="dev",
+        target="targets/sample_app",
+        scope=["app.js"],
+    )
+    return tmp_path, task
+
+
+def test_system_prompt_and_submit_spec() -> None:
+    for vc in VulnClass:
+        assert vc.value in SYSTEM_PROMPT
+    assert "submit_findings" in SYSTEM_PROMPT
+    assert "read_file" in SYSTEM_PROMPT
+    assert SUBMIT_FINDINGS_SPEC["name"] == "submit_findings"
+    assert "findings" in SUBMIT_FINDINGS_SPEC["parameters"]["properties"]
+
+
+def test_run_agent_normal_finish_and_trace_truncation(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    valid_finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "A hardcoded secret is stored directly in source code.",
+    }
+    invalid_finding = {
+        "vuln_class": "not_a_real_class",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "Invalid vuln class should be dropped.",
+    }
+
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="Listing files.",
+                tool_calls=[{"id": "c1", "name": "list_files", "args": {}}],
+                input_tokens=100,
+                output_tokens=20,
+            ),
+            LLMResponse(
+                text="Reading app.js.",
+                tool_calls=[{"id": "c2", "name": "read_file", "args": {"path": "app.js"}}],
+                input_tokens=120,
+                output_tokens=25,
+            ),
+            LLMResponse(
+                text="Submitting findings.",
+                tool_calls=[
+                    {
+                        "id": "c3",
+                        "name": "submit_findings",
+                        "args": {"findings": [valid_finding, invalid_finding]},
+                    }
+                ],
+                input_tokens=150,
+                output_tokens=40,
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="normal-run",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "submitted"
+    assert result.steps == 3
+    assert result.tokens == 455
+    assert len(result.findings) == 1
+    assert result.findings[0].vuln_class == VulnClass.HARDCODED_SECRET
+    assert result.trace_path == tmp_path / "traces" / "normal-run.jsonl"
+
+    trace_lines = result.trace_path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(trace_lines) == 3
+    step2 = json.loads(trace_lines[1])
+    assert step2["step"] == 2
+    assert len(step2["tool_results"][0]["result"]) <= MAX_TRACE_RESULT_CHARS
+    assert step2["tool_results"][0]["result"].endswith("... [truncated]")
+
+
+def test_run_agent_hits_step_limit_and_requests_final_submit(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "medium",
+        "explanation": "Hardcoded secret in app.js.",
+    }
+
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="Step 1",
+                tool_calls=[{"id": "c1", "name": "list_files", "args": {}}],
+                input_tokens=50,
+                output_tokens=10,
+            ),
+            LLMResponse(
+                text="Step 2",
+                tool_calls=[{"id": "c2", "name": "read_file", "args": {"path": "app.js"}}],
+                input_tokens=60,
+                output_tokens=15,
+            ),
+            # Final forced submission call after hitting max_steps=2
+            LLMResponse(
+                text="Final submit",
+                tool_calls=[
+                    {"id": "c3", "name": "submit_findings", "args": {"findings": [finding]}}
+                ],
+                input_tokens=70,
+                output_tokens=20,
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        max_steps=2,
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="step-limit-run",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "max_steps"
+    assert result.steps == 3
+    assert len(result.findings) == 1
+    assert "Step limit reached" in client.recorded_messages[-1][-1]["content"]
+
+
+def test_run_agent_repeat_detection_warns_once_then_stops(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="Read 1",
+                tool_calls=[{"id": "c1", "name": "read_file", "args": {"path": "app.js"}}],
+            ),
+            LLMResponse(
+                text="Read 2",
+                tool_calls=[{"id": "c2", "name": "read_file", "args": {"path": " app.js "}}],
+            ),
+            LLMResponse(
+                text="Read 3",
+                tool_calls=[{"id": "c3", "name": "read_file", "args": {"path": "app.js"}}],
+            ),
+            LLMResponse(
+                text="Read 4",
+                tool_calls=[{"id": "c4", "name": "read_file", "args": {"path": "app.js"}}],
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        max_steps=10,
+        repeat_window=3,
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="repeat-run",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "repeat_detected"
+    assert result.steps == 4
+    # After step 3, a warning message must be injected before step 4.
+    assert "Warning:" in client.recorded_messages[3][-1]["content"]
+
+
+def test_run_agent_bad_json_retries_once_then_marks_bad_json(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    client = FakeLLMClient(
+        [
+            LLMResponse(text="Here are my findings: not valid json", tool_calls=[]),
+            LLMResponse(text="Still not valid json!", tool_calls=[]),
+        ]
+    )
+
+    cfg = AgentConfig(
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="bad-json-run",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "bad_json"
+    assert result.steps == 2
+    assert result.findings == []
+    assert "not valid JSON" in client.recorded_messages[1][-1]["content"]
+
+
+def test_run_agent_stops_when_token_budget_exceeded(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="Listing",
+                tool_calls=[{"id": "c1", "name": "list_files", "args": {}}],
+                input_tokens=40,
+                output_tokens=25,
+            )
+        ]
+    )
+
+    cfg = AgentConfig(
+        max_tokens_total=50,
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="token-limit-run",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "max_tokens"
+    assert result.steps == 1
+    assert result.tokens == 65
