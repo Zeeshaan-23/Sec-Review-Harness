@@ -191,9 +191,7 @@ function getOrder(req, res) {
     });
   }
 
-  const order =
-    req.user.role === "admin"
-      ? db
+  const order = db
           .prepare(
             `SELECT o.id, o.user_id, o.coupon_code, o.subtotal_cents, o.discount_cents,
                     o.total_cents, o.status, o.invoice_file, o.created_at, u.name AS customer_name
@@ -201,16 +199,7 @@ function getOrder(req, res) {
              JOIN users u ON u.id = o.user_id
              WHERE o.id = ?`
           )
-          .get(orderId)
-      : db
-          .prepare(
-            `SELECT o.id, o.user_id, o.coupon_code, o.subtotal_cents, o.discount_cents,
-                    o.total_cents, o.status, o.invoice_file, o.created_at, u.name AS customer_name
-             FROM orders o
-             JOIN users u ON u.id = o.user_id
-             WHERE o.id = ? AND o.user_id = ?`
-          )
-          .get(orderId, req.user.id);
+          .get(orderId);
 
   if (!order) {
     return res.status(404).render("error", {
