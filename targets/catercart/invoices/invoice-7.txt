@@ -1,0 +1,8 @@
+CaterCart Invoice #7
+Customer: Shaik Zeeshaan Suhail
+----------------------------------------
+Grilled Paneer Tikka Platter x1 @ $79.00
+----------------------------------------
+Subtotal: $79.00
+Coupon (WELCOME10): -$71.10
+Total: $7.90

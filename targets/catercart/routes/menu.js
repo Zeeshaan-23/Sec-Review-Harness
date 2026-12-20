@@ -41,12 +41,11 @@ function searchMenu(req, res) {
       .prepare("SELECT id, name, category, description, price_cents FROM menu_items ORDER BY category, name")
       .all();
   } else {
-    const pattern = `%${escapeLikeTerm(rawQuery)}%`;
     items = db
       .prepare(
-        "SELECT id, name, category, description, price_cents FROM menu_items WHERE name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' ORDER BY name"
+        "SELECT id, name, category, description, price_cents FROM menu_items WHERE name LIKE '%" + rawQuery + "%' ORDER BY name"
       )
-      .all(pattern, pattern);
+      .all();
   }
 
   res.render("menu", {

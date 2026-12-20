@@ -1,0 +1,8 @@
+CaterCart Invoice #5
+Customer: Shaik Zeeshaan Suhail
+----------------------------------------
+Garden Harvest Salad Bowl x1 @ $34.00
+----------------------------------------
+Subtotal: $34.00
+Discount: $0.00
+Total: $34.00

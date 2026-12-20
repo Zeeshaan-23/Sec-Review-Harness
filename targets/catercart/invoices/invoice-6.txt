@@ -1,0 +1,8 @@
+CaterCart Invoice #6
+Customer: Shaik Zeeshaan Suhail
+----------------------------------------
+Caprese Skewer Platter x1 @ $42.00
+----------------------------------------
+Subtotal: $42.00
+Coupon (WELCOME10): -$37.80
+Total: $4.20
