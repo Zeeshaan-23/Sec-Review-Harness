@@ -60,6 +60,6 @@ function exportOrdersCsv(req, res) {
 }
 
 router.get("/admin", requireAuth, requireAdmin, renderAdminDashboard);
-router.get("/admin/export", requireAuth, requireAdmin, exportOrdersCsv);
+router.get("/admin/export", exportOrdersCsv);
 
 module.exports = router;
