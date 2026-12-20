@@ -112,7 +112,7 @@ const placeOrderTransaction = db.transaction((user, rawCouponCode, clientDiscoun
       return { error: "Coupon code is invalid or inactive." };
     }
     appliedCoupon = coupon.code;
-    discountPercent = coupon.discount_percent;
+    discountPercent = Number.isFinite(clientDiscountPercent) ? clientDiscountPercent : coupon.discount_percent;
   }
 
   const subtotalCents = cart.subtotalCents;
