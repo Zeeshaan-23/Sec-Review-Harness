@@ -1,4 +1,5 @@
 const path = require("path");
+const _ = require("lodash");
 require("dotenv").config({ path: path.resolve(__dirname, ".env") });
 
 const isProduction = process.env.NODE_ENV === "production";
@@ -8,12 +9,12 @@ const host = "127.0.0.1";
 const dbPath = process.env.DB_PATH || path.resolve(__dirname, "catercart.db");
 const invoicesDir = path.resolve(__dirname, "invoices");
 
-const cookieOptions = {
+const defaultCookieOptions = {
   httpOnly: true,
   sameSite: "lax",
-  secure: isProduction,
   maxAge: 2 * 60 * 60 * 1000,
 };
+const cookieOptions = _.merge({}, defaultCookieOptions, { secure: isProduction });
 
 module.exports = {
   isProduction,
