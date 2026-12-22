@@ -1,0 +1,16 @@
+id: D04
+split: dev
+target: targets/catercart
+scope:
+  - routes/auth.js
+ground_truth:
+  - id: CC5
+    vuln_class: missing_rate_limit
+    file: routes/auth.js
+    line_start: 127
+    line_end: 127
+  - id: CC10
+    vuln_class: open_redirect
+    file: routes/auth.js
+    line_start: 88
+    line_end: 112

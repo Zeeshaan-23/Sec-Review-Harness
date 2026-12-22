@@ -1,0 +1,17 @@
+id: D03
+split: dev
+target: targets/catercart
+scope:
+  - routes/admin.js
+  - middleware/auth.js
+ground_truth:
+  - id: CC4
+    vuln_class: missing_auth
+    file: routes/admin.js
+    line_start: 63
+    line_end: 63
+  - id: CC7
+    vuln_class: insecure_session_or_jwt
+    file: middleware/auth.js
+    line_start: 29
+    line_end: 29

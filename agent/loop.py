@@ -77,6 +77,58 @@ def _call_signature(name: str, args: dict[str, Any]) -> tuple[str, str]:
     return (name, json.dumps(normalized, sort_keys=True, ensure_ascii=True, default=str))
 
 
+def _extract_read_range(args: dict[str, Any]) -> tuple[str, int, int] | None:
+    """Return normalized (path, start, end) for a read_file call, or None if invalid."""
+    raw_path = str(args.get("path", ""))
+    norm_path = " ".join(raw_path.strip().split()).replace("\\", "/")
+    try:
+        start = int(args.get("start", 1))
+        end = int(args.get("end", 200))
+    except (TypeError, ValueError):
+        return None
+    if not norm_path or end < start:
+        return None
+    return (norm_path, start, end)
+
+
+def _is_overlapping_read(
+    read_ranges: dict[str, list[tuple[int, int]]],
+    path: str,
+    start: int,
+    end: int,
+) -> bool:
+    """Return True if [start, end] overlaps previously read lines in `path` by more than half."""
+    existing = read_ranges.get(path)
+    if not existing:
+        return False
+    length = end - start + 1
+    overlap = 0
+    for r_start, r_end in existing:
+        ov_start = max(start, r_start)
+        ov_end = min(end, r_end)
+        if ov_end >= ov_start:
+            overlap += ov_end - ov_start + 1
+    return overlap * 2 > length
+
+
+def _record_read_range(
+    read_ranges: dict[str, list[tuple[int, int]]],
+    path: str,
+    start: int,
+    end: int,
+) -> None:
+    """Merge [start, end] into the sorted, disjoint line ranges recorded for `path`."""
+    intervals = sorted([*read_ranges.get(path, []), (start, end)])
+    merged: list[tuple[int, int]] = []
+    for cur_start, cur_end in intervals:
+        if merged and cur_start <= merged[-1][1] + 1:
+            prev_start, prev_end = merged[-1]
+            merged[-1] = (prev_start, max(prev_end, cur_end))
+        else:
+            merged.append((cur_start, cur_end))
+    read_ranges[path] = merged
+
+
 def _execute_tool(sandbox: Sandbox, name: str, args: dict[str, Any]) -> str:
     """Dispatch a single read-only tool call through agent/tools.py."""
     try:
@@ -236,6 +288,8 @@ def run_agent(
     fabrication_rate = 0.0
 
     recent_signatures: list[tuple[str, str]] = []
+    read_ranges: dict[str, list[tuple[int, int]]] = {}
+    no_progress_streak = 0
     warned_repeat = False
     retried_bad_json = False
     retried_verify = False
@@ -330,13 +384,26 @@ def run_agent(
             name = str(tc.get("name") or "")
             args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
 
-            recent_signatures.append(_call_signature(name, args))
-            if (
-                cfg.repeat_window > 0
-                and len(recent_signatures) >= cfg.repeat_window
-                and len(set(recent_signatures[-cfg.repeat_window :])) == 1
-            ):
-                repeat_triggered = True
+            read_range = _extract_read_range(args) if name == "read_file" else None
+            if read_range is not None:
+                norm_path, r_start, r_end = read_range
+                recent_signatures.clear()
+                if _is_overlapping_read(read_ranges, norm_path, r_start, r_end):
+                    no_progress_streak += 1
+                    if cfg.repeat_window > 0 and no_progress_streak >= cfg.repeat_window:
+                        repeat_triggered = True
+                else:
+                    no_progress_streak = 0
+                _record_read_range(read_ranges, norm_path, r_start, r_end)
+            else:
+                no_progress_streak = 0
+                recent_signatures.append(_call_signature(name, args))
+                if (
+                    cfg.repeat_window > 0
+                    and len(recent_signatures) >= cfg.repeat_window
+                    and len(set(recent_signatures[-cfg.repeat_window :])) == 1
+                ):
+                    repeat_triggered = True
 
             result_str = _execute_tool(sandbox, name, args)
             tool_results.append(

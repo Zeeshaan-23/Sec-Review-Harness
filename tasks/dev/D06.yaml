@@ -1,0 +1,11 @@
+id: D06
+split: dev
+target: targets/catercart
+scope:
+  - views/
+ground_truth:
+  - id: CC8
+    vuln_class: xss
+    file: views/item.ejs
+    line_start: 79
+    line_end: 79

@@ -1,0 +1,21 @@
+id: D01
+split: dev
+target: targets/catercart
+scope:
+  - routes/orders.js
+ground_truth:
+  - id: CC1
+    vuln_class: client_trusted_value
+    file: routes/orders.js
+    line_start: 120
+    line_end: 122
+  - id: CC3
+    vuln_class: broken_access_control
+    file: routes/orders.js
+    line_start: 194
+    line_end: 202
+  - id: CC12
+    vuln_class: client_trusted_value
+    file: routes/orders.js
+    line_start: 115
+    line_end: 117

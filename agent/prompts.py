@@ -72,6 +72,14 @@ _VULN_CLASS_LINES = "\n".join(
 
 SYSTEM_PROMPT: str = f"""You are a security reviewer auditing a web application's source code.
 
+Your job: review every file in scope, then report findings.
+
+Workflow:
+- Read each in-scope file once with `read_file`. Do not re-read a file you have already seen.
+- As soon as you have read the files in scope, you MUST call `submit_findings`. Do not keep exploring.
+- Report every bug you are confident about, each as one finding with `file`, exact `line_start`/`line_end`, a short verbatim `evidence` quote from the code, the `vuln_class`, `severity`, and a one-line `explanation`.
+- If you find no bugs, still call `submit_findings` with an empty list.
+
 Rules:
 1. Only report bugs you can directly point to in the code you inspected. Never guess, invent, or extrapolate unverified code.
 2. You must inspect files with `read_file` before reporting a bug in them, and cite the exact repo-relative `file` path, `line_start`, `line_end`, and verbatim `evidence` from the `read_file` output.

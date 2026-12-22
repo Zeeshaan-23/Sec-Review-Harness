@@ -211,6 +211,10 @@ def test_run_agent_repeat_detection_warns_once_then_stops(tmp_path: Path) -> Non
                 text="Read 4",
                 tool_calls=[{"id": "c4", "name": "read_file", "args": {"path": "app.js"}}],
             ),
+            LLMResponse(
+                text="Read 5",
+                tool_calls=[{"id": "c5", "name": "read_file", "args": {"path": "app.js"}}],
+            ),
         ]
     )
 
@@ -224,8 +228,146 @@ def test_run_agent_repeat_detection_warns_once_then_stops(tmp_path: Path) -> Non
     result = run_agent(task, client, cfg)
 
     assert result.stop_reason == "repeat_detected"
+    assert result.steps == 5
+    # Read 1 is progress; reads 2-4 are 3 consecutive no-progress reads, so warn before step 5.
+    assert "Warning:" in client.recorded_messages[4][-1]["content"]
+
+
+def test_run_agent_near_duplicate_read_loop_warns_then_stops(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="Read 1-100",
+                tool_calls=[
+                    {"id": "c1", "name": "read_file", "args": {"path": "app.js", "start": 1, "end": 100}}
+                ],
+            ),
+            LLMResponse(
+                text="Read 5-104",
+                tool_calls=[
+                    {"id": "c2", "name": "read_file", "args": {"path": "app.js", "start": 5, "end": 104}}
+                ],
+            ),
+            LLMResponse(
+                text="Read 10-109",
+                tool_calls=[
+                    {"id": "c3", "name": "read_file", "args": {"path": "app.js", "start": 10, "end": 109}}
+                ],
+            ),
+            LLMResponse(
+                text="Read 15-114",
+                tool_calls=[
+                    {"id": "c4", "name": "read_file", "args": {"path": "app.js", "start": 15, "end": 114}}
+                ],
+            ),
+            LLMResponse(
+                text="Read 20-119",
+                tool_calls=[
+                    {"id": "c5", "name": "read_file", "args": {"path": "app.js", "start": 20, "end": 119}}
+                ],
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        max_steps=10,
+        repeat_window=3,
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="near-dup-read-run",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "repeat_detected"
+    assert result.steps == 5
+    assert "Warning:" in client.recorded_messages[4][-1]["content"]
+
+
+def test_run_agent_non_overlapping_reads_do_not_trigger_repeat(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="Read 1-50",
+                tool_calls=[
+                    {"id": "c1", "name": "read_file", "args": {"path": "app.js", "start": 1, "end": 50}}
+                ],
+            ),
+            LLMResponse(
+                text="Read 51-100",
+                tool_calls=[
+                    {"id": "c2", "name": "read_file", "args": {"path": "app.js", "start": 51, "end": 100}}
+                ],
+            ),
+            LLMResponse(
+                text="Read 76-150 (overlap 25/75 <= 50%)",
+                tool_calls=[
+                    {"id": "c3", "name": "read_file", "args": {"path": "app.js", "start": 76, "end": 150}}
+                ],
+            ),
+            LLMResponse(
+                text="Read 151-200",
+                tool_calls=[
+                    {"id": "c4", "name": "read_file", "args": {"path": "app.js", "start": 151, "end": 200}}
+                ],
+            ),
+            LLMResponse(
+                text="Done",
+                tool_calls=[{"id": "c5", "name": "submit_findings", "args": {"findings": []}}],
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        max_steps=10,
+        repeat_window=3,
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="non-overlap-read-run",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "submitted"
+    assert result.steps == 5
+    for msg_list in client.recorded_messages:
+        assert "Warning:" not in msg_list[-1]["content"]
+
+
+def test_run_agent_identical_non_read_tool_still_triggers_repeat(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="Grep 1",
+                tool_calls=[{"id": "c1", "name": "grep_code", "args": {"pattern": "secret"}}],
+            ),
+            LLMResponse(
+                text="Grep 2",
+                tool_calls=[{"id": "c2", "name": "grep_code", "args": {"pattern": "secret"}}],
+            ),
+            LLMResponse(
+                text="Grep 3",
+                tool_calls=[{"id": "c3", "name": "grep_code", "args": {"pattern": "secret"}}],
+            ),
+            LLMResponse(
+                text="Grep 4",
+                tool_calls=[{"id": "c4", "name": "grep_code", "args": {"pattern": "secret"}}],
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        max_steps=10,
+        repeat_window=3,
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="grep-repeat-run",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "repeat_detected"
     assert result.steps == 4
-    # After step 3, a warning message must be injected before step 4.
     assert "Warning:" in client.recorded_messages[3][-1]["content"]
 
 

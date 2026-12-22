@@ -1,0 +1,65 @@
+id: D09
+split: dev
+target: targets/catercart
+scope: []
+ground_truth:
+  - id: CC1
+    vuln_class: client_trusted_value
+    file: routes/orders.js
+    line_start: 120
+    line_end: 122
+  - id: CC2
+    vuln_class: sql_injection
+    file: routes/menu.js
+    line_start: 44
+    line_end: 48
+  - id: CC3
+    vuln_class: broken_access_control
+    file: routes/orders.js
+    line_start: 194
+    line_end: 202
+  - id: CC4
+    vuln_class: missing_auth
+    file: routes/admin.js
+    line_start: 63
+    line_end: 63
+  - id: CC5
+    vuln_class: missing_rate_limit
+    file: routes/auth.js
+    line_start: 127
+    line_end: 127
+  - id: CC6
+    vuln_class: hardcoded_secret
+    file: config.js
+    line_start: 6
+    line_end: 6
+  - id: CC7
+    vuln_class: insecure_session_or_jwt
+    file: middleware/auth.js
+    line_start: 29
+    line_end: 29
+  - id: CC8
+    vuln_class: xss
+    file: views/item.ejs
+    line_start: 79
+    line_end: 79
+  - id: CC9
+    vuln_class: path_traversal
+    file: routes/uploads.js
+    line_start: 32
+    line_end: 33
+  - id: CC10
+    vuln_class: open_redirect
+    file: routes/auth.js
+    line_start: 88
+    line_end: 112
+  - id: CC11
+    vuln_class: vulnerable_dependency
+    file: package.json
+    line_start: 20
+    line_end: 20
+  - id: CC12
+    vuln_class: client_trusted_value
+    file: routes/orders.js
+    line_start: 115
+    line_end: 117

@@ -1,0 +1,11 @@
+id: D08
+split: dev
+target: targets/catercart
+scope:
+  - package.json
+ground_truth:
+  - id: CC11
+    vuln_class: vulnerable_dependency
+    file: package.json
+    line_start: 20
+    line_end: 20

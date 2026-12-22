@@ -1,0 +1,11 @@
+id: D02
+split: dev
+target: targets/catercart
+scope:
+  - routes/menu.js
+ground_truth:
+  - id: CC2
+    vuln_class: sql_injection
+    file: routes/menu.js
+    line_start: 44
+    line_end: 48

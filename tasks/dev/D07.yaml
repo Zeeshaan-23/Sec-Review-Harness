@@ -1,0 +1,11 @@
+id: D07
+split: dev
+target: targets/catercart
+scope:
+  - routes/uploads.js
+ground_truth:
+  - id: CC9
+    vuln_class: path_traversal
+    file: routes/uploads.js
+    line_start: 32
+    line_end: 33

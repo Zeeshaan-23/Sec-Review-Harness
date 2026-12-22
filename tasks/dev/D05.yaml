@@ -1,0 +1,12 @@
+id: D05
+split: dev
+target: targets/catercart
+scope:
+  - config.js
+  - server.js
+ground_truth:
+  - id: CC6
+    vuln_class: hardcoded_secret
+    file: config.js
+    line_start: 6
+    line_end: 6
