@@ -1,0 +1,15 @@
+{
+  "text": "",
+  "tool_calls": [
+    {
+      "id": "fc_32f7189c-5c9d-410e-8f4e-e9b72c416aed",
+      "name": "list_files",
+      "args": {}
+    }
+  ],
+  "input_tokens": 1039,
+  "output_tokens": 26,
+  "latency_s": 0.7057337000001098,
+  "cost_usd": 0.0,
+  "raw": null
+}

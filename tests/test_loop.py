@@ -544,3 +544,76 @@ def test_run_agent_verify_retry_drops_still_failing_as_fabricated(tmp_path: Path
     feedback_msg = client.recorded_messages[1][-1]["content"]
     assert "Finding #2" in feedback_msg
     assert "file_exists" in feedback_msg
+
+
+def test_run_agent_preserves_verified_findings_on_repeat_detected(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    valid_finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "Hardcoded secret.",
+    }
+    bad_finding = {
+        "vuln_class": "sql_injection",
+        "file": "missing.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "db.query(req.body.id)",
+        "severity": "critical",
+        "explanation": "Fabricated finding.",
+    }
+
+    client = FakeLLMClient(
+        [
+            # Step 1: submit one valid + one invalid finding; triggers single verification retry.
+            LLMResponse(
+                text="Initial submit",
+                tool_calls=[
+                    {
+                        "id": "c1",
+                        "name": "submit_findings",
+                        "args": {"findings": [valid_finding, bad_finding]},
+                    }
+                ],
+            ),
+            # Steps 2-6: instead of re-submitting, re-read app.js until repeat_detected fires.
+            LLMResponse(
+                text="Read 1",
+                tool_calls=[{"id": "c2", "name": "read_file", "args": {"path": "app.js", "start": 1, "end": 50}}],
+            ),
+            LLMResponse(
+                text="Read 2",
+                tool_calls=[{"id": "c3", "name": "read_file", "args": {"path": "app.js", "start": 1, "end": 50}}],
+            ),
+            LLMResponse(
+                text="Read 3",
+                tool_calls=[{"id": "c4", "name": "read_file", "args": {"path": "app.js", "start": 1, "end": 50}}],
+            ),
+            LLMResponse(
+                text="Read 4",
+                tool_calls=[{"id": "c5", "name": "read_file", "args": {"path": "app.js", "start": 1, "end": 50}}],
+            ),
+            LLMResponse(
+                text="Read 5",
+                tool_calls=[{"id": "c6", "name": "read_file", "args": {"path": "app.js", "start": 1, "end": 50}}],
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        max_steps=10,
+        repeat_window=3,
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="preserve-on-repeat",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "repeat_detected"
+    assert len(result.findings) == 1
+    assert result.findings[0].vuln_class == VulnClass.HARDCODED_SECRET
+    assert result.findings[0].file == "app.js"

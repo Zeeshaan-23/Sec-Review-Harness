@@ -282,7 +282,7 @@ def run_agent(
     steps = 0
     total_tokens = 0
     total_cost = 0.0
-    findings: list[Finding] = []
+    best_findings: list[Finding] = []
     stop_reason = "max_steps"
     fabricated_count = 0
     fabrication_rate = 0.0
@@ -304,8 +304,9 @@ def run_agent(
 
     def _handle_verified_submission(submitted_findings: list[Finding]) -> bool:
         """Verify submitted findings; return True if accepted (possibly after dropping)."""
-        nonlocal findings, fabricated_count, fabrication_rate, retried_verify
+        nonlocal best_findings, fabricated_count, fabrication_rate, retried_verify
         verified, failed = _verify_findings(submitted_findings, sandbox)
+        best_findings = verified
         if failed and not retried_verify and steps < cfg.max_steps:
             retried_verify = True
             messages.append(
@@ -316,7 +317,6 @@ def run_agent(
             )
             return False
 
-        findings = verified
         fabricated_count = len(failed)
         total_submitted = len(submitted_findings)
         fabrication_rate = fabricated_count / total_submitted if total_submitted > 0 else 0.0
@@ -465,14 +465,14 @@ def run_agent(
                     raw_final = final_parsed.findings
             if raw_final:
                 verified, failed = _verify_findings(raw_final, sandbox)
-                findings = verified
+                best_findings = verified
                 fabricated_count = len(failed)
                 fabrication_rate = fabricated_count / len(raw_final)
             stop_reason = "max_steps"
             break
 
     return RunResult(
-        findings=findings,
+        findings=best_findings,
         stop_reason=stop_reason,
         steps=steps,
         tokens=total_tokens,

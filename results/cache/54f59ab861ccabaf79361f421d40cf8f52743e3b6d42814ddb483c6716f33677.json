@@ -1,0 +1,19 @@
+{
+  "text": "",
+  "tool_calls": [
+    {
+      "id": "fc_f6b58c66-f7b4-46fd-a396-c2d2fbd3206b",
+      "name": "read_file",
+      "args": {
+        "end": 122,
+        "path": "routes/orders.js",
+        "start": 112
+      }
+    }
+  ],
+  "input_tokens": 4389,
+  "output_tokens": 336,
+  "latency_s": 9.864159700000073,
+  "cost_usd": 0.0,
+  "raw": null
+}

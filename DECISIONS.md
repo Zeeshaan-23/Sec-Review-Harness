@@ -13,6 +13,18 @@
 - **Why:** One bad citation might just be a slip, so a single retry is fair; but I can't keep trusting it forever. Dropping keeps the score honest.
 - **Rejected:** Dropping immediately (too harsh, loses real bugs with a typo'd line) and unlimited retries (wastes quota, can loop).
 - **Metric:** `fabrication_rate = fabricated_count / total_findings`. Shows the verifier's value.
-## Repeat Detection failing to find bugs: shift from re-reading to seeing if same line range was already read through.
-- **Decision:** We shift from just moving the start/end by a few lines on re reading to checking if the same line range was already read through and using that to decide whether to continue or not.
-- **Why:** because rereading over the same space wont give us an answer because it will essentially be returning the same response and the agent might get stuck looping forever but the limit stops that part. 
+
+## Catch loops by information, not by exact arguments
+- Decision: track which line ranges of each file the agent has already read; a new read that overlaps an already-read range by more than half counts as no-progress. Stop after a few in a row.
+- Why: the old check only caught identical tool arguments, so the agent looped by shifting start/end a few lines each time and slipped through.
+- Result: on D01 this cut a 14-step loop to 6 steps and tokens from 60,708 to 17,680.
+
+## Force the agent to conclude
+- Decision: the system prompt now tells the agent to read each in-scope file once, then it MUST call submit_findings (empty list if it finds nothing).
+- Why: with the old prompt the agent read the buggy code but never decided to report, so it found 0 bugs.
+- Result: it started submitting real findings (found the IDOR and the client-trusted total).
+
+## Keep verified findings no matter how the run ends
+- Decision: hold a best_findings list; whenever findings pass verification, save them there, and return that list on every exit path.
+- Why: a valid finding was thrown away when the agent later re-read a file and tripped the loop guard, so the run returned empty despite finding real bugs.
+- Rejected: tying the returned findings to the stop reason. A good finding shouldn't depend on how the run happened to end.
