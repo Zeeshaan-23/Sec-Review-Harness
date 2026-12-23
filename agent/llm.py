@@ -488,7 +488,7 @@ class OpenAICompatClient(LLMClient):
         self._client = (
             client
             if client is not None
-            else openai.OpenAI(api_key=api_key, base_url=base_url)
+            else openai.OpenAI(api_key=api_key, base_url=base_url, max_retries=0)
         )
 
     def _convert_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

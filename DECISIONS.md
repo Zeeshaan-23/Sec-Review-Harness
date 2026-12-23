@@ -34,3 +34,18 @@
 - Why: with one shared cache, 3 trials would be the same run copied 3 times, so the range would always look like zero.
 - Rejected: turning the cache off. A batch stopped by the daily limit would have to pay for finished steps again.
 - Trade-off: a replayed step takes 0 seconds, so I save and report the original time.
+
+## Every bug counts equally in the score
+- Decision: for each trial, add up found and missed bugs across all tasks, then calculate recall and precision once. Report the mean and min-max across trials.
+- Why: averaging per task would make the only bug in a small task worth as much as all 3 bugs in D01.
+- Rejected: averaging each task's recall.
+- Trade-off: tasks with more bugs affect the score more.
+
+## Whole-app tasks are scored separately
+- Decision: D09 (the whole app) gets its own summary table.
+- Why: it contains the same 12 bugs as D01-D08, so mixing them would count every bug twice.
+- It also answers a different question: can the agent find bugs without being told which file to look at?
+
+## Run every task more than once
+- Decision: at least 3 trials, reported as mean and min-max.
+- Why: even at temperature 0, gemini-lite found 1/3 bugs on D01 in one trial and 3/3 in the next. One run can mislead.

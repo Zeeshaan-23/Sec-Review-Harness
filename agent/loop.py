@@ -34,6 +34,7 @@ class AgentConfig:
     max_tokens_total: int = 60000
     repeat_window: int = 3
     temperature: float = 0.0
+    use_verifier: bool = True
     repo_root: Path | None = None
     traces_dir: Path | None = None
     run_id: str | None = None
@@ -351,12 +352,13 @@ def run_agent(
         """Verify findings, merge passing ones into best_findings, and store failed ones."""
         nonlocal best_findings, pending_failed
         verified, failed = _verify_findings(submitted_findings, sandbox)
+        kept_new = verified if cfg.use_verifier else list(submitted_findings)
         kept_earlier = [
             old
             for old in best_findings
-            if not any(_same_bug_overlap(old, new) for new in verified)
+            if not any(_same_bug_overlap(old, new) for new in kept_new)
         ]
-        best_findings = [*kept_earlier, *verified]
+        best_findings = [*kept_earlier, *kept_new]
         pending_failed = failed
         return failed
 
@@ -368,7 +370,7 @@ def run_agent(
         """Verify submitted findings; return (accepted, tool_results)."""
         nonlocal retried_verify
         failed = _record_submission(submitted_findings)
-        if failed and not retried_verify and steps < cfg.max_steps:
+        if cfg.use_verifier and failed and not retried_verify and steps < cfg.max_steps:
             retried_verify = True
             feedback = _format_verification_feedback(failed)
             if submit_tc_id is not None:
@@ -540,7 +542,11 @@ def run_agent(
             break
 
     fabricated_count = len(pending_failed)
-    total_considered = len(best_findings) + fabricated_count
+    total_considered = (
+        len(best_findings) + fabricated_count
+        if cfg.use_verifier
+        else len(best_findings)
+    )
     fabrication_rate = fabricated_count / total_considered if total_considered > 0 else 0.0
 
     return RunResult(

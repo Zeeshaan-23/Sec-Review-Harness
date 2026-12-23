@@ -1,0 +1,345 @@
+"""Unit tests for evals/run.py using fake LLM clients (no network)."""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent.llm import DailyLimitError, LLMClient, LLMResponse, PROVIDERS
+from agent.loop import AgentConfig, run_agent
+from agent.schema import Task
+from evals.run import (
+    CSV_COLUMNS,
+    compute_summary_stats,
+    format_summary_table,
+    main,
+    run_eval,
+)
+
+
+class _ScriptedClient(LLMClient):
+    """Offline fake LLMClient returning scripted responses or raising scripted errors."""
+
+    def __init__(
+        self,
+        *,
+        provider: str,
+        model: str,
+        trial: int,
+        responses: list[LLMResponse | Exception],
+        cache_dir: Path | None = None,
+    ) -> None:
+        super().__init__(
+            provider=provider,
+            model=model,
+            api_key="fake",
+            cache_dir=cache_dir,
+            trial=trial,
+            max_retries=1,
+        )
+        self._responses = list(responses)
+        self.calls = 0
+
+    def _send(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        temperature: float,
+    ) -> LLMResponse:
+        self.calls += 1
+        item = self._responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+class _Http413Error(Exception):
+    def __init__(self) -> None:
+        super().__init__("413 Request Entity Too Large")
+        self.status_code = 413
+
+
+def _make_eval_repo(tmp_path: Path) -> Path:
+    target = tmp_path / "targets" / "mini"
+    target.mkdir(parents=True)
+    (target / "a.js").write_text("const secret = 'abc123';\n", encoding="utf-8")
+    (target / "b.js").write_text("const token = 'xyz789';\n", encoding="utf-8")
+
+    tasks_dev = tmp_path / "tasks" / "dev"
+    tasks_dev.mkdir(parents=True)
+    (tasks_dev / "T1.yaml").write_text(
+        "id: T1\nsplit: dev\ntarget: targets/mini\nscope:\n  - a.js\nground_truth:\n"
+        "  - id: B1\n    vuln_class: hardcoded_secret\n    file: a.js\n    line_start: 1\n    line_end: 1\n",
+        encoding="utf-8",
+    )
+    (tasks_dev / "T2.yaml").write_text(
+        "id: T2\nsplit: dev\ntarget: targets/mini\nscope:\n  - b.js\nground_truth:\n"
+        "  - id: B2\n    vuln_class: hardcoded_secret\n    file: b.js\n    line_start: 1\n    line_end: 1\n",
+        encoding="utf-8",
+    )
+    (tasks_dev / "T_ALL.yaml").write_text(
+        "id: T_ALL\nsplit: dev\ntarget: targets/mini\nscope: []\nground_truth:\n"
+        "  - id: B1\n    vuln_class: hardcoded_secret\n    file: a.js\n    line_start: 1\n    line_end: 1\n"
+        "  - id: B2\n    vuln_class: hardcoded_secret\n    file: b.js\n    line_start: 1\n    line_end: 1\n",
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+def _submit_resp(findings: list[dict[str, Any]], *, tokens_in: int = 10, tokens_out: int = 5) -> LLMResponse:
+    return LLMResponse(
+        text="submitting",
+        tool_calls=[{"id": "s1", "name": "submit_findings", "args": {"findings": findings}}],
+        input_tokens=tokens_in,
+        output_tokens=tokens_out,
+    )
+
+
+def _read_csv(path: Path) -> list[dict[str, str]]:
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def test_run_eval_row_count_and_resume_with_dirty_commit_warning(tmp_path: Path, capsys) -> None:
+    repo = _make_eval_repo(tmp_path)
+    out_csv = tmp_path / "results.csv"
+    factory_calls: list[tuple[str, int]] = []
+
+    def factory(provider: str, trial: int) -> LLMClient:
+        factory_calls.append((provider, trial))
+        return _ScriptedClient(
+            provider=provider,
+            model=PROVIDERS[provider]["model"],
+            trial=trial,
+            responses=[_submit_resp([]) for _ in range(10)],
+        )
+
+    rows, failed = run_eval(
+        split="dev",
+        models=["gemini-lite", "groq"],
+        trials=2,
+        variant="V2",
+        task_ids=["T1", "T2"],
+        out_csv=out_csv,
+        repo_root=repo,
+        client_factory=factory,
+        traces_dir=tmp_path / "traces",
+    )
+    assert failed == []
+    assert len(rows) == 8  # 2 tasks x 2 models x 2 trials
+    with out_csv.open("r", encoding="utf-8", newline="") as fh:
+        assert csv.DictReader(fh).fieldnames == CSV_COLUMNS
+    # Empty findings -> precision is empty string, recall is 0.0
+    assert rows[0]["precision"] == ""
+    assert float(rows[0]["recall"]) == 0.0
+
+    # Rewrite first row's git_commit to trigger mismatch warning on resume.
+    with out_csv.open("r", encoding="utf-8", newline="") as fh:
+        all_rows = list(csv.DictReader(fh))
+    all_rows[0]["git_commit"] = "deadbeef"
+    with out_csv.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=CSV_COLUMNS)
+        w.writeheader()
+        w.writerows(all_rows)
+
+    capsys.readouterr()
+    client_calls: list[int] = []
+
+    def resume_factory(provider: str, trial: int) -> LLMClient:
+        c = _ScriptedClient(
+            provider=provider,
+            model=PROVIDERS[provider]["model"],
+            trial=trial,
+            responses=[],
+        )
+        client_calls.append(c.calls)
+        return c
+
+    resumed_rows, _ = run_eval(
+        split="dev",
+        models=["gemini-lite", "groq"],
+        trials=2,
+        variant="V2",
+        task_ids=["T1", "T2"],
+        out_csv=out_csv,
+        repo_root=repo,
+        client_factory=resume_factory,
+        traces_dir=tmp_path / "traces",
+    )
+    assert len(resumed_rows) == 8
+    out = capsys.readouterr().out
+    assert "Warning:" in out
+    assert "deadbeef" in out
+    assert "[skip]" in out
+
+
+def test_run_eval_daily_limit_skips_only_that_provider(tmp_path: Path, capsys) -> None:
+    repo = _make_eval_repo(tmp_path)
+    out_csv = tmp_path / "results.csv"
+
+    def factory(provider: str, trial: int) -> LLMClient:
+        if provider == "gemini-lite":
+            return _ScriptedClient(
+                provider=provider,
+                model=PROVIDERS[provider]["model"],
+                trial=trial,
+                responses=[DailyLimitError("daily quota hit")],
+            )
+        return _ScriptedClient(
+            provider=provider,
+            model=PROVIDERS[provider]["model"],
+            trial=trial,
+            responses=[_submit_resp([]), _submit_resp([])],
+        )
+
+    rows, failed = run_eval(
+        split="dev",
+        models=["gemini-lite", "groq"],
+        trials=1,
+        variant="V2",
+        task_ids=["T1", "T2"],
+        out_csv=out_csv,
+        repo_root=repo,
+        client_factory=factory,
+        traces_dir=tmp_path / "traces",
+    )
+    assert failed == []
+    # Only groq wrote 2 rows; gemini-lite wrote none.
+    assert len(rows) == 2
+    assert {r["provider"] for r in rows} == {"groq"}
+    out = capsys.readouterr().out
+    assert "Skipping remaining runs for 'gemini-lite'" in out
+    assert "Resume later" in out
+
+
+def test_run_eval_http_413_writes_empty_score_row(tmp_path: Path) -> None:
+    repo = _make_eval_repo(tmp_path)
+    out_csv = tmp_path / "results.csv"
+
+    def factory(provider: str, trial: int) -> LLMClient:
+        return _ScriptedClient(
+            provider=provider,
+            model=PROVIDERS[provider]["model"],
+            trial=trial,
+            responses=[_Http413Error()],
+        )
+
+    rows, failed = run_eval(
+        split="dev",
+        models=["groq"],
+        trials=1,
+        variant="V2",
+        task_ids=["T1"],
+        out_csv=out_csv,
+        repo_root=repo,
+        client_factory=factory,
+        traces_dir=tmp_path / "traces",
+    )
+    assert failed == []
+    assert len(rows) == 1
+    assert rows[0]["stop_reason"] == "request_too_large"
+    assert rows[0]["tp"] == ""
+    assert rows[0]["fp"] == ""
+    assert rows[0]["misses"] == ""
+    assert rows[0]["precision"] == ""
+    assert rows[0]["recall"] == ""
+
+
+def test_cli_refuses_heldout_without_flag(capsys) -> None:
+    rc = main(["--split", "heldout", "--models", "groq"])
+    assert rc == 1
+    assert "--i-am-done-tuning" in capsys.readouterr().err
+
+
+def test_v1_vs_v2_verifier_behavior(tmp_path: Path) -> None:
+    repo = _make_eval_repo(tmp_path)
+    good = {
+        "vuln_class": "hardcoded_secret",
+        "file": "a.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "const secret = 'abc123';",
+        "severity": "high",
+        "explanation": "hardcoded secret",
+    }
+    bad = {
+        "vuln_class": "sql_injection",
+        "file": "nonexistent.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "db.query(x)",
+        "severity": "critical",
+        "explanation": "invented",
+    }
+    task = Task(id="T1", split="dev", target="targets/mini", scope=["a.js"])
+
+    # V1 (use_verifier=False): keeps both findings, no retry, fabricated=1, rate=0.5.
+    c_v1 = _ScriptedClient(
+        provider="groq",
+        model="m",
+        trial=1,
+        responses=[_submit_resp([good, bad])],
+    )
+    r_v1 = run_agent(
+        task,
+        c_v1,
+        AgentConfig(use_verifier=False, repo_root=repo, traces_dir=tmp_path / "t1"),
+    )
+    assert c_v1.calls == 1
+    assert len(r_v1.findings) == 2
+    assert r_v1.fabricated_count == 1
+    assert r_v1.fabrication_rate == pytest.approx(0.5)
+
+    # V2 (use_verifier=True): retries once, drops bad finding, keeps good.
+    c_v2 = _ScriptedClient(
+        provider="groq",
+        model="m",
+        trial=1,
+        responses=[_submit_resp([good, bad]), _submit_resp([good, bad])],
+    )
+    r_v2 = run_agent(
+        task,
+        c_v2,
+        AgentConfig(use_verifier=True, repo_root=repo, traces_dir=tmp_path / "t2"),
+    )
+    assert c_v2.calls == 2
+    assert len(r_v2.findings) == 1
+    assert r_v2.fabricated_count == 1
+    assert r_v2.fabrication_rate == pytest.approx(0.5)
+
+
+def test_summary_pooled_metrics_incomplete_and_whole_app_separate() -> None:
+    t1 = Task(id="T1", split="dev", target="x", scope=["a.js"])
+    t2 = Task(id="T2", split="dev", target="x", scope=["b.js"])
+    t_all = Task(id="T_ALL", split="dev", target="x", scope=[])
+
+    rows = [
+        # Trial 1 complete: pooled tp=2, fp=1, misses=1 -> recall=2/3, precision=2/3
+        {"task": "T1", "model": "m", "variant": "V2", "trial": "1", "tp": "1", "fp": "0", "misses": "1", "fabrication_rate": "0.0", "steps": "2", "tokens": "100", "latency_s": "1.0"},
+        {"task": "T2", "model": "m", "variant": "V2", "trial": "1", "tp": "1", "fp": "1", "misses": "0", "fabrication_rate": "0.5", "steps": "4", "tokens": "200", "latency_s": "3.0"},
+        # Trial 2 complete: pooled tp=1, fp=0, misses=2 -> recall=1/3, precision=1.0
+        {"task": "T1", "model": "m", "variant": "V2", "trial": "2", "tp": "1", "fp": "0", "misses": "0", "fabrication_rate": "0.0", "steps": "2", "tokens": "100", "latency_s": "2.0"},
+        {"task": "T2", "model": "m", "variant": "V2", "trial": "2", "tp": "0", "fp": "0", "misses": "2", "fabrication_rate": "0.0", "steps": "2", "tokens": "100", "latency_s": "2.0"},
+        # Trial 3 incomplete (only T1 present) -> must be excluded from averages!
+        {"task": "T1", "model": "m", "variant": "V2", "trial": "3", "tp": "0", "fp": "0", "misses": "1", "fabrication_rate": "0.0", "steps": "1", "tokens": "50", "latency_s": "0.5"},
+        # Whole-app task T_ALL (kept separate)
+        {"task": "T_ALL", "model": "m", "variant": "V2", "trial": "1", "tp": "2", "fp": "0", "misses": "0", "fabrication_rate": "0.0", "steps": "5", "tokens": "500", "latency_s": "4.0"},
+    ]
+
+    scoped_stats = compute_summary_stats(rows, [t1, t2], group_name="Scoped tasks", expected_trials=[1, 2, 3])
+    assert len(scoped_stats) == 1
+    s = scoped_stats[0]
+    assert s.complete_trials == [1, 2]
+    assert s.incomplete_trials == [3]
+    # Pooled recalls: 2/3 and 1/3 -> mean 0.5
+    assert s.recall_values == pytest.approx([2 / 3, 1 / 3])
+    # Pooled precisions: 2/3 and 1.0 -> mean 5/6
+    assert s.precision_values == pytest.approx([2 / 3, 1.0])
+
+    table = format_summary_table(rows, [t1, t2, t_all], expected_trials=[1, 2, 3])
+    assert "Scoped tasks (T1, T2)" in table
+    assert "Whole-app tasks (T_ALL)" in table
+    assert "incomplete trials excluded from averages: 3" in table
