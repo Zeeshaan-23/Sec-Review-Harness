@@ -2,3 +2,5 @@
 .env
 __pycache__/
 results/traces/
+results/cache/
+results/smoke.csv
