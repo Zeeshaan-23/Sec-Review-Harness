@@ -28,3 +28,9 @@
 - Decision: hold a best_findings list; whenever findings pass verification, save them there, and return that list on every exit path.
 - Why: a valid finding was thrown away when the agent later re-read a file and tripped the loop guard, so the run returned empty despite finding real bugs.
 - Rejected: tying the returned findings to the stop reason. A good finding shouldn't depend on how the run happened to end.
+
+## Save model answers separately for each trial
+- Decision: the trial number is part of the cache key.
+- Why: with one shared cache, 3 trials would be the same run copied 3 times, so the range would always look like zero.
+- Rejected: turning the cache off. A batch stopped by the daily limit would have to pay for finished steps again.
+- Trade-off: a replayed step takes 0 seconds, so I save and report the original time.

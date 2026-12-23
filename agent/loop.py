@@ -291,6 +291,7 @@ def run_agent(
     steps = 0
     total_tokens = 0
     total_cost = 0.0
+    total_latency_s = 0.0
     best_findings: list[Finding] = []
     pending_failed: list[tuple[int, Finding, VerifyResult]] = []
     stop_reason = "max_steps"
@@ -303,12 +304,46 @@ def run_agent(
     retried_verify = False
 
     def _call_model() -> LLMResponse:
-        nonlocal steps, total_tokens, total_cost
+        nonlocal steps, total_tokens, total_cost, total_latency_s
         resp = client.chat(messages, tools=tools, temperature=cfg.temperature)
         steps += 1
         total_tokens += resp.input_tokens + resp.output_tokens
         total_cost += resp.cost_usd
+        total_latency_s += resp.latency_s
         return resp
+
+    def _find_submit_tool_call_id(resp: LLMResponse) -> str | None:
+        for idx, tc in enumerate(resp.tool_calls):
+            if tc.get("name") == "submit_findings":
+                return str(tc.get("id") or f"call_{steps}_{idx}")
+        return None
+
+    def _append_rejected_tool_feedback(
+        resp: LLMResponse,
+        submit_tc_id: str,
+        feedback: str,
+    ) -> list[dict[str, Any]]:
+        tool_results: list[dict[str, Any]] = []
+        for idx, tc in enumerate(resp.tool_calls):
+            tc_id = str(tc.get("id") or f"call_{steps}_{idx}")
+            name = str(tc.get("name") or "")
+            content = feedback if tc_id == submit_tc_id else "Not executed"
+            tool_results.append(
+                {
+                    "tool_call_id": tc_id,
+                    "name": name,
+                    "result": content,
+                }
+            )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_id,
+                    "name": name,
+                    "content": content,
+                }
+            )
+        return tool_results
 
     def _record_submission(
         submitted_findings: list[Finding],
@@ -325,21 +360,23 @@ def run_agent(
         pending_failed = failed
         return failed
 
-    def _handle_verified_submission(submitted_findings: list[Finding]) -> bool:
-        """Verify submitted findings; return True if accepted (possibly after dropping)."""
+    def _handle_verified_submission(
+        resp: LLMResponse,
+        submitted_findings: list[Finding],
+        submit_tc_id: str | None = None,
+    ) -> tuple[bool, list[dict[str, Any]]]:
+        """Verify submitted findings; return (accepted, tool_results)."""
         nonlocal retried_verify
         failed = _record_submission(submitted_findings)
         if failed and not retried_verify and steps < cfg.max_steps:
             retried_verify = True
-            messages.append(
-                {
-                    "role": "user",
-                    "content": _format_verification_feedback(failed),
-                }
-            )
-            return False
+            feedback = _format_verification_feedback(failed)
+            if submit_tc_id is not None:
+                return False, _append_rejected_tool_feedback(resp, submit_tc_id, feedback)
+            messages.append({"role": "user", "content": feedback})
+            return False, []
 
-        return True
+        return True, []
 
     while steps < cfg.max_steps:
         resp = _call_model()
@@ -359,24 +396,34 @@ def run_agent(
 
         submitted = _extract_submitted_findings(resp)
         if submitted is not None:
-            _write_trace_step(trace_path, step=steps, resp=resp, tool_results=[])
+            submit_tc_id = _find_submit_tool_call_id(resp)
             if not submitted.bad_json:
-                if _handle_verified_submission(submitted.findings):
+                accepted, feedback_results = _handle_verified_submission(
+                    resp,
+                    submitted.findings,
+                    submit_tc_id=submit_tc_id,
+                )
+                _write_trace_step(trace_path, step=steps, resp=resp, tool_results=feedback_results)
+                if accepted:
                     stop_reason = "submitted"
                     break
                 continue
             if not retried_bad_json:
                 retried_bad_json = True
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "Your `submit_findings` payload was not valid JSON matching the schema. "
-                            "Retry once and call `submit_findings` with a valid list of findings."
-                        ),
-                    }
+                feedback = (
+                    "Your `submit_findings` payload was not valid JSON matching the schema. "
+                    "Retry once and call `submit_findings` with a valid list of findings."
                 )
+                feedback_results = (
+                    _append_rejected_tool_feedback(resp, submit_tc_id, feedback)
+                    if submit_tc_id is not None
+                    else []
+                )
+                if submit_tc_id is None:
+                    messages.append({"role": "user", "content": feedback})
+                _write_trace_step(trace_path, step=steps, resp=resp, tool_results=feedback_results)
                 continue
+            _write_trace_step(trace_path, step=steps, resp=resp, tool_results=[])
             stop_reason = "bad_json"
             break
 
@@ -384,7 +431,8 @@ def run_agent(
             parsed_text = parse_findings(resp.text)
             _write_trace_step(trace_path, step=steps, resp=resp, tool_results=[])
             if not parsed_text.bad_json:
-                if _handle_verified_submission(parsed_text.findings):
+                accepted, _ = _handle_verified_submission(resp, parsed_text.findings)
+                if accepted:
                     stop_reason = "submitted"
                     break
                 continue
@@ -500,7 +548,7 @@ def run_agent(
         stop_reason=stop_reason,
         steps=steps,
         tokens=total_tokens,
-        latency_s=time.perf_counter() - start_time,
+        latency_s=total_latency_s,
         cost=total_cost,
         fabricated_count=fabricated_count,
         fabrication_rate=fabrication_rate,

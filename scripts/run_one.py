@@ -56,6 +56,12 @@ def main() -> int:
         default=60000,
         help="Maximum total tokens per run (default: 60000).",
     )
+    parser.add_argument(
+        "--trial",
+        type=int,
+        default=1,
+        help="Trial number for per-trial caching (default: 1).",
+    )
     args = parser.parse_args()
 
     task = _find_task(args.task, PROJECT_ROOT / "tasks")
@@ -69,7 +75,7 @@ def main() -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    client = get_client(provider_name)
+    client = get_client(provider_name, trial=args.trial)
     if client is None:
         print(f"Error: provider {provider_name!r} has no API key configured.", file=sys.stderr)
         return 1

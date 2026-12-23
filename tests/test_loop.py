@@ -739,3 +739,87 @@ def test_run_agent_over_budget_submission_is_kept(tmp_path: Path) -> None:
     assert result.findings[0].vuln_class == VulnClass.HARDCODED_SECRET
     assert result.fabricated_count == 0
     assert result.fabrication_rate == 0.0
+
+
+def test_run_agent_rejected_submission_replies_with_tool_messages(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    bad_citation = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "not_in_file_at_all()",
+        "severity": "high",
+        "explanation": "Bad citation.",
+    }
+    fixed_citation = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "Hardcoded secret.",
+    }
+
+    class _TimedFakeClient(FakeLLMClient):
+        def chat(
+            self,
+            messages: list[dict[str, Any]],
+            tools: list[dict[str, Any]] | None = None,
+            temperature: float = 0.0,
+        ) -> LLMResponse:
+            return self._send(messages, tools, temperature)
+
+    client = _TimedFakeClient(
+        [
+            LLMResponse(
+                text="Submitting + extra read",
+                tool_calls=[
+                    {
+                        "id": "sub_1",
+                        "name": "submit_findings",
+                        "args": {"findings": [bad_citation]},
+                    },
+                    {
+                        "id": "extra_1",
+                        "name": "read_file",
+                        "args": {"path": "app.js", "start": 1, "end": 5},
+                    },
+                ],
+                latency_s=1.25,
+            ),
+            LLMResponse(
+                text="Fixed submit",
+                tool_calls=[
+                    {
+                        "id": "sub_2",
+                        "name": "submit_findings",
+                        "args": {"findings": [fixed_citation]},
+                    }
+                ],
+                latency_s=2.5,
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="rejected-tool-reply",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "submitted"
+    assert len(result.findings) == 1
+    # Latency is the sum of response latencies (1.25 + 2.5 = 3.75).
+    assert result.latency_s == 3.75
+
+    # The retry prompt ended with tool messages answering both tool calls.
+    last_two = client.recorded_messages[1][-2:]
+    assert last_two[0]["role"] == "tool"
+    assert last_two[0]["tool_call_id"] == "sub_1"
+    assert "failed verification" in last_two[0]["content"]
+    assert last_two[1]["role"] == "tool"
+    assert last_two[1]["tool_call_id"] == "extra_1"
+    assert last_two[1]["content"] == "Not executed"

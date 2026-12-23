@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -11,12 +12,14 @@ import openai
 import pytest
 
 from agent.llm import (
+    DailyLimitError,
     LLMClient,
     LLMResponse,
     OpenAICompatClient,
     GeminiClient,
     PRICES,
     PROVIDERS,
+    _compute_cache_key,
     estimate_cost,
     get_client,
     load_configured_clients,
@@ -66,11 +69,12 @@ def test_disk_cache_hit_and_miss(tmp_path) -> None:
     assert r1.tool_calls == [{"id": "1", "name": "ping", "args": {}}]
     assert client.calls == 1
 
-    # Identical request hits the disk cache without calling _send again.
+    # Identical request hits the disk cache without calling _send again,
+    # returning the original saved latency_s.
     r2 = client.chat(msgs, tools=None, temperature=0.0)
     assert r2.text == "first"
     assert r2.cached is True
-    assert r2.latency_s == 0.0
+    assert r2.latency_s == pytest.approx(r1.latency_s)
     assert r2.tool_calls == [{"id": "1", "name": "ping", "args": {}}]
     assert client.calls == 1
 
@@ -300,3 +304,228 @@ def test_cost_estimation_uses_prices_dict(monkeypatch) -> None:
     cost = estimate_cost("paid-test-model", input_tokens=500_000, output_tokens=250_000)
     assert cost == pytest.approx(2.5)
     assert estimate_cost(PROVIDERS["gemini"]["model"], 1000, 1000) == 0.0
+
+
+def test_trials_do_not_share_cache_and_trial1_reads_legacy_cache(tmp_path) -> None:
+    msgs = [{"role": "user", "content": "same prompt"}]
+
+    # Simulate an old cache file written before `trial` existed (no trial key in payload).
+    legacy_key = _compute_cache_key("dummy", "dummy-model", msgs, None, 0.0)
+    legacy_file = tmp_path / f"{legacy_key}.json"
+    legacy_file.write_text(
+        json.dumps(
+            {
+                "text": "legacy-trial-1",
+                "tool_calls": [],
+                "input_tokens": 5,
+                "output_tokens": 3,
+                "latency_s": 1.75,
+                "cost_usd": 0.0,
+                "raw": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    c1 = _DummyClient(responses=[], cache_dir=tmp_path, trial=1)
+    r1 = c1.chat(msgs)
+    assert r1.cached is True
+    assert r1.text == "legacy-trial-1"
+    assert r1.latency_s == pytest.approx(1.75)
+    assert c1.calls == 0
+
+    c2 = _DummyClient(responses=[LLMResponse(text="trial-2-fresh")], cache_dir=tmp_path, trial=2)
+    r2 = c2.chat(msgs)
+    assert r2.cached is False
+    assert r2.text == "trial-2-fresh"
+    assert c2.calls == 1
+
+    # Calling trial 2 again hits trial 2's cache (not trial 1's).
+    r2_cached = c2.chat(msgs)
+    assert r2_cached.cached is True
+    assert r2_cached.text == "trial-2-fresh"
+    assert c2.calls == 1
+
+
+def test_rate_limit_respects_retry_after_and_gemini_retry_delay(tmp_path) -> None:
+    sleeps: list[float] = []
+    req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    groq_429 = openai.RateLimitError(
+        "rate limited",
+        response=httpx.Response(429, headers={"retry-after": "12"}, request=req),
+        body=None,
+    )
+
+    class _Gemini429(Exception):
+        def __init__(self) -> None:
+            super().__init__("429 RESOURCE_EXHAUSTED")
+            self.code = 429
+            self.details = {"error": {"details": [{"retryDelay": "4.5s"}]}}
+
+    client = _DummyClient(
+        responses=[groq_429, _Gemini429(), LLMResponse(text="ok")],
+        cache_dir=tmp_path,
+        max_retries=5,
+        sleep_fn=sleeps.append,
+    )
+    resp = client.chat([{"role": "user", "content": "hi"}])
+    assert resp.text == "ok"
+    assert sleeps == [13.0, 5.5]
+    # Waiting time is subtracted from latency_s.
+    assert resp.latency_s < 1.0
+
+
+def test_daily_limit_error_raised_immediately(tmp_path) -> None:
+    sleeps: list[float] = []
+    req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+
+    long_wait_429 = openai.RateLimitError(
+        "rate limited",
+        response=httpx.Response(429, headers={"retry-after": "180"}, request=req),
+        body=None,
+    )
+    c_long = _DummyClient(
+        responses=[long_wait_429],
+        cache_dir=tmp_path,
+        sleep_fn=sleeps.append,
+    )
+    with pytest.raises(DailyLimitError):
+        c_long.chat([{"role": "user", "content": "long"}])
+    assert c_long.calls == 1
+    assert sleeps == []
+
+    class _DailyQuota429(Exception):
+        def __init__(self) -> None:
+            super().__init__("Quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+            self.code = 429
+
+    c_daily = _DummyClient(
+        responses=[_DailyQuota429()],
+        cache_dir=tmp_path,
+        sleep_fn=sleeps.append,
+    )
+    with pytest.raises(DailyLimitError):
+        c_daily.chat([{"role": "user", "content": "daily"}])
+    assert c_daily.calls == 1
+    assert sleeps == []
+
+
+def test_gemini_thought_signature_roundtrip_and_grouped_tool_responses(tmp_path) -> None:
+    captured_calls: list[dict[str, Any]] = []
+    raw_sig = b"\x01\x02\x03thought-sig-bytes"
+
+    class _FakeModels:
+        def generate_content(self, **kwargs: Any) -> Any:
+            captured_calls.append(kwargs)
+            return SimpleNamespace(
+                candidates=[
+                    SimpleNamespace(
+                        content=SimpleNamespace(
+                            parts=[
+                                SimpleNamespace(
+                                    text=None,
+                                    thought_signature=raw_sig,
+                                    function_call=SimpleNamespace(
+                                        id="g_sig_1",
+                                        name="read_file",
+                                        args={"path": "a.js"},
+                                    ),
+                                ),
+                                SimpleNamespace(
+                                    text=None,
+                                    thought_signature=None,
+                                    function_call=SimpleNamespace(
+                                        id="g_nosig_2",
+                                        name="list_files",
+                                        args={},
+                                    ),
+                                ),
+                            ]
+                        )
+                    )
+                ],
+                usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=5),
+            )
+
+    fake_sdk = SimpleNamespace(models=_FakeModels())
+    client = GeminiClient(
+        provider="gemini",
+        model="gemini-2.5-flash",
+        api_key="k",
+        client=fake_sdk,
+        cache_dir=tmp_path,
+    )
+
+    first_msgs = [{"role": "user", "content": "inspect"}]
+    r1 = client.chat(first_msgs)
+    expected_b64 = base64.b64encode(raw_sig).decode("ascii")
+    assert r1.tool_calls[0]["thought_signature"] == expected_b64
+    assert "thought_signature" not in r1.tool_calls[1]
+
+    # Cache hit preserves the base64 thought_signature string.
+    r1_cached = client.chat(first_msgs)
+    assert r1_cached.cached is True
+    assert r1_cached.tool_calls[0]["thought_signature"] == expected_b64
+    assert "thought_signature" not in r1_cached.tool_calls[1]
+
+    # Sending tool_calls + two consecutive tool responses back:
+    # - decodes signature onto the first function_call part only
+    # - groups both function_response parts into ONE Content
+    follow_up_msgs = [
+        {"role": "user", "content": "inspect"},
+        {"role": "assistant", "content": "", "tool_calls": r1_cached.tool_calls},
+        {"role": "tool", "tool_call_id": "g_sig_1", "name": "read_file", "content": "code"},
+        {"role": "tool", "tool_call_id": "g_nosig_2", "name": "list_files", "content": "[]"},
+    ]
+    client.chat(follow_up_msgs)
+    sent_contents = captured_calls[-1]["contents"]
+    model_parts = sent_contents[1].parts
+    assert model_parts[0].thought_signature == raw_sig
+    assert getattr(model_parts[1], "thought_signature", None) is None
+
+    # Consecutive tool results are grouped into ONE Content with 2 function_response parts.
+    assert len(sent_contents) == 3
+    assert sent_contents[2].role == "user"
+    assert len(sent_contents[2].parts) == 2
+    assert sent_contents[2].parts[0].function_response.name == "read_file"
+    assert sent_contents[2].parts[1].function_response.name == "list_files"
+
+
+def test_groq_request_omits_thought_signature(tmp_path) -> None:
+    captured: dict[str, Any] = {}
+
+    class _FakeCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            captured.update(kwargs)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="done", tool_calls=[]))],
+                usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1),
+            )
+
+    fake_sdk = SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions()))
+    client = OpenAICompatClient(
+        provider="groq",
+        model="openai/gpt-oss-120b",
+        api_key="k",
+        base_url="https://api.groq.com/openai/v1",
+        client=fake_sdk,
+        cache_dir=tmp_path,
+    )
+    messages = [
+        {"role": "user", "content": "hi"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "tc_1",
+                    "name": "read_file",
+                    "args": {"path": "app.js"},
+                    "thought_signature": "YWJj",
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "tc_1", "content": "ok"},
+    ]
+    client.chat(messages)
+    assert "thought_signature" not in json.dumps(captured["messages"])

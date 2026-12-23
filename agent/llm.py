@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import base64
 from dataclasses import dataclass, field
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import time
 from typing import Any, Callable
 
@@ -20,6 +22,11 @@ import openai
 DEFAULT_CACHE_DIR = Path(__file__).resolve().parent.parent / "results" / "cache"
 MAX_RETRIES = 5
 DEFAULT_RETRY_BASE_DELAY = 1.0
+MAX_RATE_LIMIT_WAIT_S = 120.0
+
+
+class DailyLimitError(RuntimeError):
+    """Raised when a provider reports a per-day limit or asks to wait over 120 seconds."""
 
 # Cost per 1M tokens in USD: (input_per_1m, output_per_1m).
 # Free-tier models default to 0.0, while keeping the cost calculation path intact.
@@ -66,21 +73,108 @@ def _is_retryable_error(exc: Exception) -> bool:
     return isinstance(status, int) and (status == 429 or 500 <= status < 600)
 
 
+def _is_rate_limit_error(exc: Exception) -> bool:
+    """Return True for HTTP 429 rate-limit errors."""
+    if isinstance(exc, openai.RateLimitError):
+        return True
+    if isinstance(exc, (openai.APIStatusError, genai_errors.APIError)):
+        status = getattr(exc, "status_code", None)
+        if status is None:
+            status = getattr(exc, "code", None)
+        return status == 429
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(exc, "code", None)
+    return status == 429
+
+
+def _is_daily_limit_error(exc: Exception) -> bool:
+    """Return True if an error message or payload indicates a per-day quota limit."""
+    chunks = [str(exc)]
+    for attr in ("details", "body"):
+        val = getattr(exc, attr, None)
+        if val is not None:
+            chunks.append(json.dumps(val, default=str))
+    haystack = " ".join(chunks).lower()
+    markers = (
+        "perday",
+        "per_day",
+        "per day",
+        "requestsperday",
+        "tokensperday",
+        "daily limit",
+        "daily quota",
+    )
+    return any(marker in haystack for marker in markers)
+
+
+def _find_retry_delay(obj: Any) -> float | None:
+    """Recursively find a Gemini `retryDelay` value (e.g. '34s' or '1.5s')."""
+    if isinstance(obj, dict):
+        for key, val in obj.items():
+            if key == "retryDelay":
+                if isinstance(val, (int, float)):
+                    return float(val)
+                if isinstance(val, str):
+                    cleaned = val.strip().rstrip("sS")
+                    try:
+                        return float(cleaned)
+                    except ValueError:
+                        return None
+            found = _find_retry_delay(val)
+            if found is not None:
+                return found
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            found = _find_retry_delay(item)
+            if found is not None:
+                return found
+    return None
+
+
+def _extract_retry_after_seconds(exc: Exception) -> float | None:
+    """Extract provider-requested wait time from Groq retry-after or Gemini retryDelay."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None) if response is not None else None
+    if headers is not None:
+        raw_header = headers.get("retry-after") or headers.get("Retry-After")
+        if raw_header is not None:
+            try:
+                return float(str(raw_header).strip())
+            except ValueError:
+                pass
+
+    for attr in ("details", "body"):
+        val = getattr(exc, attr, None)
+        if val is not None:
+            found = _find_retry_delay(val)
+            if found is not None:
+                return found
+
+    match = re.search(r"""retryDelay["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)s""", str(exc))
+    if match:
+        return float(match.group(1))
+    return None
+
+
 def _compute_cache_key(
     provider: str,
     model: str,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None,
     temperature: float,
+    trial: int = 1,
 ) -> str:
     """Return a deterministic SHA-256 hex digest for a chat request."""
-    payload = {
+    payload: dict[str, Any] = {
         "provider": provider,
         "model": model,
         "messages": messages,
         "tools": tools or [],
         "temperature": temperature,
     }
+    if trial > 1:
+        payload["trial"] = trial
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=True, default=str).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -112,6 +206,7 @@ class LLMClient(ABC):
         max_retries: int = MAX_RETRIES,
         retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY,
         sleep_fn: Callable[[float], None] = time.sleep,
+        trial: int = 1,
     ) -> None:
         self.provider = provider
         self.model = model
@@ -121,6 +216,7 @@ class LLMClient(ABC):
         self.max_retries = max_retries
         self.retry_base_delay = retry_base_delay
         self._sleep = sleep_fn
+        self.trial = trial
 
     def chat(
         self,
@@ -131,7 +227,14 @@ class LLMClient(ABC):
         """Send a chat request with disk caching and exponential-backoff retries."""
         cache_path: Path | None = None
         if self.cache_dir is not None:
-            key = _compute_cache_key(self.provider, self.model, messages, tools, temperature)
+            key = _compute_cache_key(
+                self.provider,
+                self.model,
+                messages,
+                tools,
+                temperature,
+                trial=self.trial,
+            )
             cache_path = self.cache_dir / f"{key}.json"
             if cache_path.is_file():
                 cached_data = json.loads(cache_path.read_text(encoding="utf-8"))
@@ -140,15 +243,15 @@ class LLMClient(ABC):
                     tool_calls=cached_data.get("tool_calls", []),
                     input_tokens=cached_data.get("input_tokens", 0),
                     output_tokens=cached_data.get("output_tokens", 0),
-                    latency_s=0.0,
+                    latency_s=float(cached_data.get("latency_s", 0.0)),
                     cached=True,
                     cost_usd=cached_data.get("cost_usd", 0.0),
                     raw=cached_data.get("raw"),
                 )
 
         start = time.perf_counter()
-        response = self._call_with_retry(messages, tools, temperature)
-        response.latency_s = time.perf_counter() - start
+        response, slept_s = self._call_with_retry(messages, tools, temperature)
+        response.latency_s = max(0.0, (time.perf_counter() - start) - slept_s)
         response.cached = False
         response.cost_usd = estimate_cost(self.model, response.input_tokens, response.output_tokens)
 
@@ -172,18 +275,36 @@ class LLMClient(ABC):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
         temperature: float,
-    ) -> LLMResponse:
-        """Retry `_send` on rate-limit and 5xx errors with exponential backoff."""
+    ) -> tuple[LLMResponse, float]:
+        """Retry `_send` on rate-limit and 5xx errors; return (response, total_sleep_s)."""
         last_exc: Exception | None = None
+        total_sleep_s = 0.0
         for attempt in range(self.max_retries):
             try:
-                return self._send(messages, tools, temperature)
+                return self._send(messages, tools, temperature), total_sleep_s
             except Exception as exc:
-                if not _is_retryable_error(exc) or attempt == self.max_retries - 1:
+                if _is_rate_limit_error(exc):
+                    if _is_daily_limit_error(exc):
+                        raise DailyLimitError(f"Daily rate limit hit: {exc}") from exc
+                    retry_after = _extract_retry_after_seconds(exc)
+                    if retry_after is not None:
+                        delay = retry_after + 1.0
+                    else:
+                        delay = self.retry_base_delay * (2**attempt)
+                    if delay > MAX_RATE_LIMIT_WAIT_S:
+                        raise DailyLimitError(
+                            f"Rate limit wait ({delay:.1f}s) exceeds {MAX_RATE_LIMIT_WAIT_S:.0f}s: {exc}"
+                        ) from exc
+                elif _is_retryable_error(exc):
+                    delay = self.retry_base_delay * (2**attempt)
+                else:
+                    raise
+
+                if attempt == self.max_retries - 1:
                     raise
                 last_exc = exc
-                delay = self.retry_base_delay * (2**attempt)
                 self._sleep(delay)
+                total_sleep_s += delay
         assert last_exc is not None
         raise last_exc
 
@@ -242,12 +363,16 @@ class GeminiClient(LLMClient):
                 if content:
                     parts.append(genai_types.Part.from_text(text=str(content)))
                 for tc in msg.get("tool_calls") or []:
-                    parts.append(
-                        genai_types.Part.from_function_call(
-                            name=tc["name"],
-                            args=tc.get("args") or {},
-                        )
+                    part = genai_types.Part.from_function_call(
+                        name=tc["name"],
+                        args=tc.get("args") or {},
                     )
+                    sig_val = tc.get("thought_signature")
+                    if isinstance(sig_val, str) and sig_val:
+                        part.thought_signature = base64.b64decode(sig_val.encode("ascii"))
+                    elif isinstance(sig_val, bytes) and sig_val:
+                        part.thought_signature = sig_val
+                    parts.append(part)
                 if not parts:
                     parts.append(genai_types.Part.from_text(text=""))
                 contents.append(genai_types.Content(role="model", parts=parts))
@@ -255,17 +380,24 @@ class GeminiClient(LLMClient):
                 tc_id = str(msg.get("tool_call_id") or "")
                 func_name = msg.get("name") or id_to_name.get(tc_id) or "tool"
                 payload = content if isinstance(content, dict) else {"result": str(content or "")}
-                contents.append(
-                    genai_types.Content(
-                        role="user",
-                        parts=[
-                            genai_types.Part.from_function_response(
-                                name=func_name,
-                                response=payload,
-                            )
-                        ],
-                    )
+                fr_part = genai_types.Part.from_function_response(
+                    name=func_name,
+                    response=payload,
                 )
+                if (
+                    contents
+                    and contents[-1].role == "user"
+                    and contents[-1].parts
+                    and all(getattr(p, "function_response", None) is not None for p in contents[-1].parts)
+                ):
+                    contents[-1].parts.append(fr_part)
+                else:
+                    contents.append(
+                        genai_types.Content(
+                            role="user",
+                            parts=[fr_part],
+                        )
+                    )
             else:
                 raise ValueError(f"Unsupported message role: {role!r}")
 
@@ -316,13 +448,15 @@ class GeminiClient(LLMClient):
                     text_chunks.append(part_text)
                 fc = getattr(part, "function_call", None)
                 if fc is not None:
-                    tool_calls.append(
-                        {
-                            "id": getattr(fc, "id", None) or f"call_{idx}",
-                            "name": fc.name,
-                            "args": dict(fc.args or {}),
-                        }
-                    )
+                    call_entry: dict[str, Any] = {
+                        "id": getattr(fc, "id", None) or f"call_{idx}",
+                        "name": fc.name,
+                        "args": dict(fc.args or {}),
+                    }
+                    sig = getattr(part, "thought_signature", None)
+                    if isinstance(sig, bytes) and sig:
+                        call_entry["thought_signature"] = base64.b64encode(sig).decode("ascii")
+                    tool_calls.append(call_entry)
 
         usage = getattr(resp, "usage_metadata", None)
         input_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
@@ -492,6 +626,7 @@ def get_client(
     *,
     cache_dir: Path | str | None = DEFAULT_CACHE_DIR,
     load_env: bool = True,
+    trial: int = 1,
 ) -> LLMClient | None:
     """Instantiate a configured provider client, or return None if its API key is missing."""
     if provider_name not in PROVIDERS:
@@ -516,6 +651,7 @@ def get_client(
         api_key=api_key,
         base_url=cfg["base_url"],
         cache_dir=cache_dir,
+        trial=trial,
     )
 
 
