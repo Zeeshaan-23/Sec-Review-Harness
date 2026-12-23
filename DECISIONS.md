@@ -49,3 +49,9 @@
 ## Run every task more than once
 - Decision: at least 3 trials, reported as mean and min-max.
 - Why: even at temperature 0, gemini-lite found 1/3 bugs on D01 in one trial and 3/3 in the next. One run can mislead.
+
+## Ask for a final answer before the token budget runs out
+- Decision: at 75% of the budget, ask the agent once to submit what it has.
+- Why: all 3 whole-app runs were cut off before submitting, so they scored 0/12. That measured the cut-off, not the agent's skill.
+- Rejected for now: a bigger budget. It costs more, and a run that still hits the limit would lose everything again.
+- Trade-off: files the agent hasn't read yet stay unreviewed, and the final call can go slightly over the budget.

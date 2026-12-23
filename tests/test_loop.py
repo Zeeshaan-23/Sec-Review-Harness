@@ -189,6 +189,7 @@ def test_run_agent_hits_step_limit_and_requests_final_submit(tmp_path: Path) -> 
     assert result.steps == 3
     assert len(result.findings) == 1
     assert "Step limit reached" in client.recorded_messages[-1][-1]["content"]
+    assert client.recorded_tools[-1] == [SUBMIT_FINDINGS_SPEC]
 
 
 def test_run_agent_repeat_detection_warns_once_then_stops(tmp_path: Path) -> None:
@@ -395,6 +396,15 @@ def test_run_agent_bad_json_retries_once_then_marks_bad_json(tmp_path: Path) -> 
 
 def test_run_agent_stops_when_token_budget_exceeded(tmp_path: Path) -> None:
     repo_root, task = _make_sample_repo(tmp_path)
+    finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "Hardcoded secret.",
+    }
     client = FakeLLMClient(
         [
             LLMResponse(
@@ -402,7 +412,16 @@ def test_run_agent_stops_when_token_budget_exceeded(tmp_path: Path) -> None:
                 tool_calls=[{"id": "c1", "name": "list_files", "args": {}}],
                 input_tokens=40,
                 output_tokens=25,
-            )
+            ),
+            # One response jumped past hard limit with no submission -> gets one final request.
+            LLMResponse(
+                text="Final submit",
+                tool_calls=[
+                    {"id": "c2", "name": "submit_findings", "args": {"findings": [finding]}}
+                ],
+                input_tokens=10,
+                output_tokens=5,
+            ),
         ]
     )
 
@@ -415,8 +434,67 @@ def test_run_agent_stops_when_token_budget_exceeded(tmp_path: Path) -> None:
     result = run_agent(task, client, cfg)
 
     assert result.stop_reason == "max_tokens"
-    assert result.steps == 1
-    assert result.tokens == 65
+    assert result.steps == 2
+    assert result.tokens == 80
+    assert len(result.findings) == 1
+    # Prior tool call was answered with "Not executed" and final call offered only submit_findings.
+    assert client.recorded_messages[1][-2]["role"] == "tool"
+    assert client.recorded_messages[1][-2]["tool_call_id"] == "c1"
+    assert client.recorded_messages[1][-2]["content"] == "Not executed"
+    assert "Token limit reached" in client.recorded_messages[1][-1]["content"]
+    assert client.recorded_tools[1] == [SUBMIT_FINDINGS_SPEC]
+
+
+def test_run_agent_soft_token_limit_requests_final_submit(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "Hardcoded secret.",
+    }
+    client = FakeLLMClient(
+        [
+            # 75 tokens reaches soft limit (0.75 * 100 = 75) without exceeding hard limit (100).
+            LLMResponse(
+                text="Reading",
+                tool_calls=[{"id": "c1", "name": "read_file", "args": {"path": "app.js"}}],
+                input_tokens=50,
+                output_tokens=25,
+            ),
+            # Final answer call submits the finding (with only submit_findings offered).
+            LLMResponse(
+                text="Final submit",
+                tool_calls=[
+                    {"id": "c2", "name": "submit_findings", "args": {"findings": [finding]}}
+                ],
+                input_tokens=15,
+                output_tokens=5,
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        max_tokens_total=100,
+        final_answer_ratio=0.75,
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="soft-token-limit-run",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "max_tokens"
+    assert result.steps == 2
+    assert len(result.findings) == 1
+    assert result.findings[0].vuln_class == VulnClass.HARDCODED_SECRET
+    # Tool result was executed normally before the soft-limit final prompt.
+    assert client.recorded_messages[1][-2]["role"] == "tool"
+    assert client.recorded_messages[1][-2]["content"] != "Not executed"
+    assert "Token limit reached" in client.recorded_messages[1][-1]["content"]
+    assert client.recorded_tools[1] == [SUBMIT_FINDINGS_SPEC]
 
 
 def test_run_agent_verify_retry_succeeds(tmp_path: Path) -> None:

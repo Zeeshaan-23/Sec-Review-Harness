@@ -32,6 +32,7 @@ class AgentConfig:
 
     max_steps: int = 20
     max_tokens_total: int = 60000
+    final_answer_ratio: float = 0.75
     repeat_window: int = 3
     temperature: float = 0.0
     use_verifier: bool = True
@@ -303,15 +304,62 @@ def run_agent(
     warned_repeat = False
     retried_bad_json = False
     retried_verify = False
+    asked_final_answer = False
+    soft_token_limit = int(cfg.max_tokens_total * cfg.final_answer_ratio)
 
-    def _call_model() -> LLMResponse:
+    def _call_model(call_tools: list[dict[str, Any]] | None = None) -> LLMResponse:
         nonlocal steps, total_tokens, total_cost, total_latency_s
-        resp = client.chat(messages, tools=tools, temperature=cfg.temperature)
+        resp = client.chat(
+            messages,
+            tools=tools if call_tools is None else call_tools,
+            temperature=cfg.temperature,
+        )
         steps += 1
         total_tokens += resp.input_tokens + resp.output_tokens
         total_cost += resp.cost_usd
         total_latency_s += resp.latency_s
         return resp
+
+    def _append_not_executed_tool_results(resp: LLMResponse) -> list[dict[str, Any]]:
+        tool_results: list[dict[str, Any]] = []
+        for idx, tc in enumerate(resp.tool_calls):
+            tc_id = str(tc.get("id") or f"call_{steps}_{idx}")
+            name = str(tc.get("name") or "")
+            tool_results.append(
+                {
+                    "tool_call_id": tc_id,
+                    "name": name,
+                    "result": "Not executed",
+                }
+            )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_id,
+                    "name": name,
+                    "content": "Not executed",
+                }
+            )
+        return tool_results
+
+    def _request_final_answer(prompt_text: str) -> None:
+        """Ask the model once for a final submit_findings call with no citation retry."""
+        nonlocal asked_final_answer
+        if asked_final_answer:
+            return
+        asked_final_answer = True
+        messages.append({"role": "user", "content": prompt_text})
+        final_resp = _call_model(call_tools=[SUBMIT_FINDINGS_SPEC])
+        _append_assistant_message(messages, final_resp)
+        _write_trace_step(trace_path, step=steps, resp=final_resp, tool_results=[])
+
+        final_submitted = _extract_submitted_findings(final_resp)
+        if final_submitted is not None and not final_submitted.bad_json:
+            _record_submission(final_submitted.findings)
+        elif not final_resp.tool_calls:
+            final_parsed = parse_findings(final_resp.text)
+            if not final_parsed.bad_json:
+                _record_submission(final_parsed.findings)
 
     def _find_submit_tool_call_id(resp: LLMResponse) -> str | None:
         for idx, tc in enumerate(resp.tool_calls):
@@ -385,14 +433,23 @@ def run_agent(
         _append_assistant_message(messages, resp)
 
         if total_tokens > cfg.max_tokens_total:
-            _write_trace_step(trace_path, step=steps, resp=resp, tool_results=[])
             over_budget_submitted = _extract_submitted_findings(resp)
-            if over_budget_submitted is not None and not over_budget_submitted.bad_json:
-                _record_submission(over_budget_submitted.findings)
+            if over_budget_submitted is not None:
+                _write_trace_step(trace_path, step=steps, resp=resp, tool_results=[])
+                if not over_budget_submitted.bad_json:
+                    _record_submission(over_budget_submitted.findings)
             elif not resp.tool_calls:
+                _write_trace_step(trace_path, step=steps, resp=resp, tool_results=[])
                 over_budget_parsed = parse_findings(resp.text)
                 if not over_budget_parsed.bad_json:
                     _record_submission(over_budget_parsed.findings)
+            else:
+                not_exec_results = _append_not_executed_tool_results(resp)
+                _write_trace_step(trace_path, step=steps, resp=resp, tool_results=not_exec_results)
+                _request_final_answer(
+                    "Token limit reached. Call `submit_findings` now with the findings "
+                    "you have so far."
+                )
             stop_reason = "max_tokens"
             break
 
@@ -517,27 +574,19 @@ def run_agent(
                 stop_reason = "repeat_detected"
                 break
 
-        if steps >= cfg.max_steps:
-            messages.append(
-                {
-                    "role": "user",
-                    "content": (
-                        "Step limit reached. Call `submit_findings` now with the findings "
-                        "you have so far."
-                    ),
-                }
+        if total_tokens >= soft_token_limit:
+            _request_final_answer(
+                "Token limit reached. Call `submit_findings` now with the findings "
+                "you have so far."
             )
-            final_resp = _call_model()
-            _append_assistant_message(messages, final_resp)
-            _write_trace_step(trace_path, step=steps, resp=final_resp, tool_results=[])
+            stop_reason = "max_tokens"
+            break
 
-            final_submitted = _extract_submitted_findings(final_resp)
-            if final_submitted is not None and not final_submitted.bad_json:
-                _record_submission(final_submitted.findings)
-            elif not final_resp.tool_calls:
-                final_parsed = parse_findings(final_resp.text)
-                if not final_parsed.bad_json:
-                    _record_submission(final_parsed.findings)
+        if steps >= cfg.max_steps:
+            _request_final_answer(
+                "Step limit reached. Call `submit_findings` now with the findings "
+                "you have so far."
+            )
             stop_reason = "max_steps"
             break
 
