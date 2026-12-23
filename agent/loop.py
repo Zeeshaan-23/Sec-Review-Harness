@@ -184,6 +184,15 @@ def _extract_submitted_findings(resp: LLMResponse) -> ParseResult | None:
     return None
 
 
+def _same_bug_overlap(a: Finding, b: Finding) -> bool:
+    """Return True if two findings share vuln_class, file, and overlapping line ranges."""
+    if a.vuln_class != b.vuln_class:
+        return False
+    if a.file.replace("\\", "/") != b.file.replace("\\", "/"):
+        return False
+    return a.line_start <= b.line_end and b.line_start <= a.line_end
+
+
 def _verify_findings(
     submitted: list[Finding],
     sandbox: Sandbox,
@@ -283,9 +292,8 @@ def run_agent(
     total_tokens = 0
     total_cost = 0.0
     best_findings: list[Finding] = []
+    pending_failed: list[tuple[int, Finding, VerifyResult]] = []
     stop_reason = "max_steps"
-    fabricated_count = 0
-    fabrication_rate = 0.0
 
     recent_signatures: list[tuple[str, str]] = []
     read_ranges: dict[str, list[tuple[int, int]]] = {}
@@ -302,11 +310,25 @@ def run_agent(
         total_cost += resp.cost_usd
         return resp
 
+    def _record_submission(
+        submitted_findings: list[Finding],
+    ) -> list[tuple[int, Finding, VerifyResult]]:
+        """Verify findings, merge passing ones into best_findings, and store failed ones."""
+        nonlocal best_findings, pending_failed
+        verified, failed = _verify_findings(submitted_findings, sandbox)
+        kept_earlier = [
+            old
+            for old in best_findings
+            if not any(_same_bug_overlap(old, new) for new in verified)
+        ]
+        best_findings = [*kept_earlier, *verified]
+        pending_failed = failed
+        return failed
+
     def _handle_verified_submission(submitted_findings: list[Finding]) -> bool:
         """Verify submitted findings; return True if accepted (possibly after dropping)."""
-        nonlocal best_findings, fabricated_count, fabrication_rate, retried_verify
-        verified, failed = _verify_findings(submitted_findings, sandbox)
-        best_findings = verified
+        nonlocal retried_verify
+        failed = _record_submission(submitted_findings)
         if failed and not retried_verify and steps < cfg.max_steps:
             retried_verify = True
             messages.append(
@@ -317,9 +339,6 @@ def run_agent(
             )
             return False
 
-        fabricated_count = len(failed)
-        total_submitted = len(submitted_findings)
-        fabrication_rate = fabricated_count / total_submitted if total_submitted > 0 else 0.0
         return True
 
     while steps < cfg.max_steps:
@@ -328,6 +347,13 @@ def run_agent(
 
         if total_tokens > cfg.max_tokens_total:
             _write_trace_step(trace_path, step=steps, resp=resp, tool_results=[])
+            over_budget_submitted = _extract_submitted_findings(resp)
+            if over_budget_submitted is not None and not over_budget_submitted.bad_json:
+                _record_submission(over_budget_submitted.findings)
+            elif not resp.tool_calls:
+                over_budget_parsed = parse_findings(resp.text)
+                if not over_budget_parsed.bad_json:
+                    _record_submission(over_budget_parsed.findings)
             stop_reason = "max_tokens"
             break
 
@@ -456,20 +482,18 @@ def run_agent(
             _write_trace_step(trace_path, step=steps, resp=final_resp, tool_results=[])
 
             final_submitted = _extract_submitted_findings(final_resp)
-            raw_final: list[Finding] = []
             if final_submitted is not None and not final_submitted.bad_json:
-                raw_final = final_submitted.findings
-            else:
+                _record_submission(final_submitted.findings)
+            elif not final_resp.tool_calls:
                 final_parsed = parse_findings(final_resp.text)
                 if not final_parsed.bad_json:
-                    raw_final = final_parsed.findings
-            if raw_final:
-                verified, failed = _verify_findings(raw_final, sandbox)
-                best_findings = verified
-                fabricated_count = len(failed)
-                fabrication_rate = fabricated_count / len(raw_final)
+                    _record_submission(final_parsed.findings)
             stop_reason = "max_steps"
             break
+
+    fabricated_count = len(pending_failed)
+    total_considered = len(best_findings) + fabricated_count
+    fabrication_rate = fabricated_count / total_considered if total_considered > 0 else 0.0
 
     return RunResult(
         findings=best_findings,

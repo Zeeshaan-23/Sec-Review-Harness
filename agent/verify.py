@@ -67,26 +67,48 @@ def verify(finding: Finding, sandbox: Sandbox) -> VerifyResult:
             ),
         )
 
-    norm_evidence = _normalize_ws(finding.evidence)
-    if not norm_evidence:
+    ev_lines = [_normalize_ws(line) for line in finding.evidence.splitlines()]
+    ev_lines = [line for line in ev_lines if line]
+    if not ev_lines:
         return VerifyResult(
             ok=False,
             failed_check="evidence_match",
             reason="Evidence string is empty",
         )
 
-    window_start = max(1, finding.line_start - EVIDENCE_WINDOW_PADDING)
-    window_end = min(total_lines, finding.line_end + EVIDENCE_WINDOW_PADDING)
-    window_text = _normalize_ws("\n".join(lines[window_start - 1 : window_end]))
-
-    if norm_evidence not in window_text:
+    if not any(sum(ch.isalnum() for ch in line) >= 4 for line in ev_lines):
         return VerifyResult(
             ok=False,
             failed_check="evidence_match",
-            reason=(
-                f"Evidence not found in lines {window_start}-{window_end} "
-                f"of {finding.file!r}"
-            ),
+            reason="Evidence must contain at least one line with 4 or more letters or digits",
         )
+
+    norm_evidence = _normalize_ws(finding.evidence)
+    window_start = max(1, finding.line_start - EVIDENCE_WINDOW_PADDING)
+    window_end = min(total_lines, finding.line_end + EVIDENCE_WINDOW_PADDING)
+    raw_window_lines = lines[window_start - 1 : window_end]
+    window_text = _normalize_ws("\n".join(raw_window_lines))
+
+    if norm_evidence in window_text:
+        return VerifyResult(ok=True)
+
+    window_lines = [_normalize_ws(line) for line in raw_window_lines]
+    search_idx = 0
+    for ev_line in ev_lines:
+        found_idx = -1
+        for j in range(search_idx, len(window_lines)):
+            if ev_line in window_lines[j]:
+                found_idx = j
+                break
+        if found_idx == -1:
+            return VerifyResult(
+                ok=False,
+                failed_check="evidence_match",
+                reason=(
+                    f"Evidence line {ev_line!r} not found in lines "
+                    f"{window_start}-{window_end} of {finding.file!r}"
+                ),
+            )
+        search_idx = found_idx + 1
 
     return VerifyResult(ok=True)

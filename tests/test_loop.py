@@ -617,3 +617,125 @@ def test_run_agent_preserves_verified_findings_on_repeat_detected(tmp_path: Path
     assert len(result.findings) == 1
     assert result.findings[0].vuln_class == VulnClass.HARDCODED_SECRET
     assert result.findings[0].file == "app.js"
+    assert result.fabricated_count == 1
+    assert result.fabrication_rate == 0.5
+
+
+def test_run_agent_retry_resubmit_only_corrected_keeps_both(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    target_file = repo_root / "targets" / "sample_app" / "app.js"
+    target_file.write_text(
+        "const secret = 'hardcoded-123';\n"
+        "const token = 'other-456';\n",
+        encoding="utf-8",
+    )
+    good_finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "Hardcoded secret.",
+    }
+    bad_finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const token = 'wrong-quote';",
+        "severity": "high",
+        "explanation": "Second hardcoded secret with typo.",
+    }
+    corrected_finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const token = 'other-456';",
+        "severity": "high",
+        "explanation": "Second hardcoded secret.",
+    }
+
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="First submit",
+                tool_calls=[
+                    {
+                        "id": "c1",
+                        "name": "submit_findings",
+                        "args": {"findings": [good_finding, bad_finding]},
+                    }
+                ],
+            ),
+            # Retry submits ONLY the corrected finding.
+            LLMResponse(
+                text="Retry submit",
+                tool_calls=[
+                    {
+                        "id": "c2",
+                        "name": "submit_findings",
+                        "args": {"findings": [corrected_finding]},
+                    }
+                ],
+            ),
+        ]
+    )
+
+    cfg = AgentConfig(
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="retry-merge-both",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "submitted"
+    assert len(result.findings) == 2
+    assert {f.line_start for f in result.findings} == {1, 2}
+    assert result.fabricated_count == 0
+    assert result.fabrication_rate == 0.0
+
+
+def test_run_agent_over_budget_submission_is_kept(tmp_path: Path) -> None:
+    repo_root, task = _make_sample_repo(tmp_path)
+    valid_finding = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "const secret = 'hardcoded-123';",
+        "severity": "high",
+        "explanation": "Hardcoded secret.",
+    }
+
+    client = FakeLLMClient(
+        [
+            LLMResponse(
+                text="Over budget submit",
+                tool_calls=[
+                    {
+                        "id": "c1",
+                        "name": "submit_findings",
+                        "args": {"findings": [valid_finding]},
+                    }
+                ],
+                input_tokens=40,
+                output_tokens=25,
+            )
+        ]
+    )
+
+    cfg = AgentConfig(
+        max_tokens_total=50,
+        repo_root=repo_root,
+        traces_dir=tmp_path / "traces",
+        run_id="over-budget-submit",
+    )
+    result = run_agent(task, client, cfg)
+
+    assert result.stop_reason == "max_tokens"
+    assert len(result.findings) == 1
+    assert result.findings[0].vuln_class == VulnClass.HARDCODED_SECRET
+    assert result.fabricated_count == 0
+    assert result.fabrication_rate == 0.0

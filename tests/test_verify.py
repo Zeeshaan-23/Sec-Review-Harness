@@ -141,3 +141,78 @@ def test_verify_evidence_normalization_and_window(tmp_path: Path) -> None:
     bogus = verify(_finding(evidence="os.system(user_input)"), sandbox)
     assert bogus.ok is False
     assert bogus.failed_check == "evidence_match"
+
+
+def test_verify_evidence_multiline_gapped_order_and_min_alnum(tmp_path: Path) -> None:
+    root = tmp_path / "js_target"
+    root.mkdir(parents=True)
+    (root / "orders.js").write_text(
+        "\n".join(
+            [
+                "if (req.body.discount) {",
+                "  total = req.body.total;",
+                "}",
+                "return saveOrder(total);",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    sandbox = Sandbox(root, scope=["orders.js"])
+
+    # Skipping the "}" line passes when quoted lines match in order.
+    skipped_brace = verify(
+        _finding(
+            file="orders.js",
+            vuln_class=VulnClass.CLIENT_TRUSTED_VALUE,
+            line_start=1,
+            line_end=4,
+            evidence="total = req.body.total;\nreturn saveOrder(total);",
+        ),
+        sandbox,
+    )
+    assert skipped_brace.ok is True
+
+    # An invented line fails and names the missing line in reason.
+    invented = verify(
+        _finding(
+            file="orders.js",
+            vuln_class=VulnClass.CLIENT_TRUSTED_VALUE,
+            line_start=1,
+            line_end=4,
+            evidence="total = req.body.total;\nconst fakeLine = 123;",
+        ),
+        sandbox,
+    )
+    assert invented.ok is False
+    assert invented.failed_check == "evidence_match"
+    assert "const fakeLine = 123;" in (invented.reason or "")
+
+    # Shuffled lines fail and name the first line not found in order.
+    shuffled = verify(
+        _finding(
+            file="orders.js",
+            vuln_class=VulnClass.CLIENT_TRUSTED_VALUE,
+            line_start=1,
+            line_end=4,
+            evidence="return saveOrder(total);\ntotal = req.body.total;",
+        ),
+        sandbox,
+    )
+    assert shuffled.ok is False
+    assert shuffled.failed_check == "evidence_match"
+    assert "total = req.body.total;" in (shuffled.reason or "")
+
+    # A quote of only "}" has fewer than 4 letters/digits and fails.
+    only_brace = verify(
+        _finding(
+            file="orders.js",
+            vuln_class=VulnClass.CLIENT_TRUSTED_VALUE,
+            line_start=3,
+            line_end=3,
+            evidence="}",
+        ),
+        sandbox,
+    )
+    assert only_brace.ok is False
+    assert only_brace.failed_check == "evidence_match"
