@@ -16,12 +16,14 @@ from typing import Any, Callable
 from agent.llm import DailyLimitError, LLMClient, PROVIDERS, get_client
 from agent.loop import AgentConfig, run_agent
 from agent.schema import Task, load_tasks
+from evals.baselines import run_raw
 from evals.score import score
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT_CSV = PROJECT_ROOT / "results" / "results.csv"
 
 VARIANTS: dict[str, dict[str, Any]] = {
+    "V0": {"runner": "raw"},
     "V1": {"use_verifier": False},
     "V2": {"use_verifier": True},
 }
@@ -387,14 +389,17 @@ def run_eval(
                     cfg = AgentConfig(
                         max_steps=max_steps,
                         max_tokens_total=max_tokens,
-                        use_verifier=bool(variant_cfg["use_verifier"]),
+                        use_verifier=bool(variant_cfg.get("use_verifier", False)),
                         repo_root=repo_root,
                         traces_dir=traces_dir,
                         run_id=run_id,
                     )
 
                     try:
-                        result = run_agent(task, client, cfg)
+                        if variant_cfg.get("runner") == "raw":
+                            result = run_raw(task, client, cfg)
+                        else:
+                            result = run_agent(task, client, cfg)
                     except DailyLimitError as exc:
                         print(
                             f"[daily_limit] {provider_name} ({task.id}, trial {trial}): {exc}\n"

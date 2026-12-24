@@ -89,6 +89,17 @@ Rules:
 5. You must finish your review by calling the `submit_findings` tool with your list of findings.
 """
 
+RAW_SYSTEM_PROMPT: str = f"""You are a security reviewer auditing a web application's source code.
+
+Rules:
+1. Only report bugs you can directly point to in the code provided. Never guess, invent, or extrapolate unverified code.
+2. Cite the exact repo-relative `file` path, `line_start`, `line_end`, and verbatim `evidence` from the provided code.
+3. Classify every finding using one of these 14 vulnerability classes:
+{_VULN_CLASS_LINES}
+4. Reply with only a JSON list of finding objects matching this schema (or `[]` if there are no vulnerabilities):
+   `vuln_class`, `file`, `line_start`, `line_end`, `evidence`, `severity` (`low`, `medium`, `high`, or `critical`), `explanation`.
+"""
+
 SUBMIT_FINDINGS_SPEC: dict[str, Any] = {
     "name": "submit_findings",
     "description": (
