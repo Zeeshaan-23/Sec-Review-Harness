@@ -261,6 +261,9 @@ def run_agent(
     task: Task,
     client: LLMClient,
     config: AgentConfig | None = None,
+    *,
+    initial_messages: list[dict[str, Any]] | None = None,
+    preloaded_files: dict[str, int] | None = None,
 ) -> RunResult:
     """Run the security review agent loop for `task` using `client`."""
     cfg = config or AgentConfig()
@@ -287,7 +290,11 @@ def run_agent(
         trace_path.unlink()
 
     tools = [*TOOL_SPECS, SUBMIT_FINDINGS_SPEC]
-    messages = _build_initial_messages(task)
+    messages = (
+        [dict(m) for m in initial_messages]
+        if initial_messages is not None
+        else _build_initial_messages(task)
+    )
 
     start_time = time.perf_counter()
     steps = 0
@@ -300,6 +307,11 @@ def run_agent(
 
     recent_signatures: list[tuple[str, str]] = []
     read_ranges: dict[str, list[tuple[int, int]]] = {}
+    if preloaded_files:
+        for pre_path, line_count in preloaded_files.items():
+            norm_pre = " ".join(str(pre_path).strip().split()).replace("\\", "/")
+            if norm_pre and line_count >= 1:
+                _record_read_range(read_ranges, norm_pre, 1, int(line_count))
     no_progress_streak = 0
     warned_repeat = False
     retried_bad_json = False

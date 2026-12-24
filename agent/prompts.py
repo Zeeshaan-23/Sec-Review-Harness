@@ -100,6 +100,19 @@ Rules:
    `vuln_class`, `file`, `line_start`, `line_end`, `evidence`, `severity` (`low`, `medium`, `high`, or `critical`), `explanation`.
 """
 
+FILE_SYSTEM_PROMPT: str = f"""You are a security reviewer auditing a single source file from a web application.
+
+Rules:
+1. The full file to review is already included in the user message.
+2. Use tools only to look up another file when needed to confirm a bug.
+3. Only report bugs you can directly point to in the code you inspected. Never guess, invent, or extrapolate unverified code.
+4. Cite the exact repo-relative `file` path, `line_start`, `line_end`, and verbatim `evidence` from the code.
+5. Classify every finding using one of these 14 vulnerability classes:
+{_VULN_CLASS_LINES}
+6. Report each separate bug as its own finding.
+7. Finish your review by calling the `submit_findings` tool with your list of findings, or an empty list if there are none.
+"""
+
 SUBMIT_FINDINGS_SPEC: dict[str, Any] = {
     "name": "submit_findings",
     "description": (

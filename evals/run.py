@@ -17,6 +17,7 @@ from agent.llm import DailyLimitError, LLMClient, PROVIDERS, get_client
 from agent.loop import AgentConfig, run_agent
 from agent.schema import Task, load_tasks
 from evals.baselines import run_raw
+from agent.split import run_split
 from evals.score import score
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -26,6 +27,7 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "V0": {"runner": "raw"},
     "V1": {"use_verifier": False},
     "V2": {"use_verifier": True},
+    "V3": {"runner": "split"},
 }
 
 CSV_COLUMNS: list[str] = [
@@ -398,6 +400,8 @@ def run_eval(
                     try:
                         if variant_cfg.get("runner") == "raw":
                             result = run_raw(task, client, cfg)
+                        elif variant_cfg.get("runner") == "split":
+                            result = run_split(task, client, cfg)
                         else:
                             result = run_agent(task, client, cfg)
                     except DailyLimitError as exc:
