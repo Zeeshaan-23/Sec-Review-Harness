@@ -529,3 +529,22 @@ def test_groq_request_omits_thought_signature(tmp_path) -> None:
     ]
     client.chat(messages)
     assert "thought_signature" not in json.dumps(captured["messages"])
+
+
+def test_retry_recovers_on_dropped_connection_and_timeout(tmp_path) -> None:
+    sleeps: list[float] = []
+    req = httpx.Request("POST", "https://example.com/v1/chat/completions")
+    conn_err = openai.APIConnectionError(message="connection dropped", request=req)
+    timeout_err = httpx.ReadTimeout("timed out", request=req)
+
+    client = _DummyClient(
+        responses=[conn_err, timeout_err, LLMResponse(text="recovered")],
+        cache_dir=tmp_path,
+        max_retries=5,
+        retry_base_delay=0.5,
+        sleep_fn=sleeps.append,
+    )
+    resp = client.chat([{"role": "user", "content": "ping"}])
+    assert resp.text == "recovered"
+    assert client.calls == 3
+    assert sleeps == [0.5, 1.0]

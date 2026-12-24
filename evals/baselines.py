@@ -14,36 +14,12 @@ from agent.schema import Task, parse_findings
 from agent.tools import Sandbox, _iter_scoped_files
 from agent.verify import verify
 
-LOCK_FILE_NAMES = frozenset(
-    {
-        "package-lock.json",
-        "yarn.lock",
-        "pnpm-lock.yaml",
-        "poetry.lock",
-        "pipfile.lock",
-        "uv.lock",
-        "composer.lock",
-        "gemfile.lock",
-        "cargo.lock",
-    }
-)
-
-
-def _is_lock_file(path: Path) -> bool:
-    name = path.name.lower()
-    return name in LOCK_FILE_NAMES or name.endswith(".lock")
-
 
 def _collect_source_bundle(sandbox: Sandbox) -> str:
-    """Read all non-lock, non-binary scoped files in full using `12| code` formatting."""
+    """Read all sandbox-visible scoped files in full using `12| code` formatting."""
     sections: list[str] = []
     for rel_posix, file_path in _iter_scoped_files(sandbox):
-        if _is_lock_file(file_path):
-            continue
-        raw_bytes = file_path.read_bytes()
-        if b"\x00" in raw_bytes:
-            continue
-        text = raw_bytes.decode("utf-8", errors="replace")
+        text = file_path.read_text(encoding="utf-8", errors="replace")
         numbered = "\n".join(
             f"{lineno}| {line}"
             for lineno, line in enumerate(text.splitlines(), start=1)

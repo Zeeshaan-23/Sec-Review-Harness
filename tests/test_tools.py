@@ -85,7 +85,64 @@ def test_list_files_caps_at_300(tmp_path: Path) -> None:
         (root / f"file_{i:03d}.txt").write_text("x\n", encoding="utf-8")
 
     files = list_files(Sandbox(root))
-    assert len(files) == MAX_LIST_FILES
+    assert len(files) == MAX_LIST_FILES + 1
+    assert "25" in files[-1]
+    assert "omitted" in files[-1]
+
+
+def test_sandbox_excludes_dirs_secrets_db_locks_and_binary(tmp_path: Path) -> None:
+    root = _make_sample_repo(tmp_path)
+
+    # 400 files inside node_modules must never crowd out routes/ and views/.
+    nm = root / "node_modules" / "somepkg"
+    nm.mkdir(parents=True)
+    for i in range(400):
+        (nm / f"dep_{i}.js").write_text("const secret = 'hidden_nm';\n", encoding="utf-8")
+
+    for excluded_dir in (".git", ".venv", "venv", "__pycache__", "dist", "build", "coverage"):
+        d = root / excluded_dir
+        d.mkdir(parents=True)
+        (d / "noise.txt").write_text("hidden_dir_marker\n", encoding="utf-8")
+
+    excluded_files = [
+        (".env", "API_KEY=hidden_env\n"),
+        (".env.local", "API_KEY=hidden_env_local\n"),
+        ("app.db", "hidden_db\n"),
+        ("data.sqlite", "hidden_sqlite\n"),
+        ("data.sqlite3", "hidden_sqlite3\n"),
+        ("app.db-journal", "hidden_journal\n"),
+        ("app.db-wal", "hidden_wal\n"),
+        ("app.db-shm", "hidden_shm\n"),
+        ("package-lock.json", '{"hidden": "hidden_lock"}\n'),
+        ("yarn.lock", "# hidden_yarn\n"),
+        ("pnpm-lock.yaml", "hidden_pnpm: true\n"),
+    ]
+    for name, content in excluded_files:
+        (root / name).write_text(content, encoding="utf-8")
+    (root / "blob.bin").write_bytes(b"hidden_bin\x00\x01\x02")
+    (root / ".env.example").write_text("API_KEY=replace-me\n", encoding="utf-8")
+
+    sb = Sandbox(root)
+    listed = list_files(sb)
+
+    assert "routes/orders.js" in listed
+    assert "routes/menu.js" in listed
+    assert "views/item.ejs" in listed
+    assert ".env.example" in listed
+    assert read_file(sb, ".env.example") == "1| API_KEY=replace-me"
+
+    assert not any("node_modules" in p for p in listed)
+    for name, _ in excluded_files:
+        assert name not in listed
+        with pytest.raises(SandboxError):
+            read_file(sb, name)
+    assert "blob.bin" not in listed
+    with pytest.raises(SandboxError):
+        read_file(sb, "blob.bin")
+    with pytest.raises(SandboxError):
+        read_file(sb, "node_modules/somepkg/dep_0.js")
+
+    assert grep_code(sb, "hidden_") == []
 
 
 def test_read_file_with_line_numbers_and_cap(tmp_path: Path) -> None:

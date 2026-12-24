@@ -126,6 +126,31 @@ def test_run_raw_single_call_full_files_skips_locks_and_binary(tmp_path: Path) -
     assert result.trace_path.is_file()
 
 
+def test_run_raw_matches_sandbox_list_files(tmp_path: Path) -> None:
+    from agent.tools import Sandbox, list_files
+
+    repo_root, task = _make_repo(tmp_path)
+    target = repo_root / "targets" / "app"
+    (target / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (target / ".env.example").write_text("SECRET=placeholder\n", encoding="utf-8")
+    (target / "data.db").write_text("sqlite data\n", encoding="utf-8")
+    nm = target / "node_modules" / "pkg"
+    nm.mkdir(parents=True)
+    (nm / "index.js").write_text("module.exports = 1;\n", encoding="utf-8")
+
+    expected_files = list_files(Sandbox(target, scope=task.scope))
+    assert ".env" not in expected_files
+    assert "data.db" not in expected_files
+    assert ".env.example" in expected_files
+
+    client = _RawFakeClient([LLMResponse(text="[]", input_tokens=20, output_tokens=2)])
+    run_raw(task, client, AgentConfig(repo_root=repo_root, traces_dir=tmp_path / "traces", run_id="raw-match"))
+    user_prompt = client.calls[0][0][1]["content"]
+    import re
+    bundled_files = re.findall(r"^=== (.+) ===$", user_prompt, flags=re.MULTILINE)
+    assert bundled_files == expected_files
+
+
 def test_run_raw_bad_json(tmp_path: Path) -> None:
     repo_root, task = _make_repo(tmp_path)
     client = _RawFakeClient([LLMResponse(text="not valid json at all", input_tokens=50, output_tokens=5)])

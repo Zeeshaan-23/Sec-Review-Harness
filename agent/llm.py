@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
+import httpx
 import openai
 
 DEFAULT_CACHE_DIR = Path(__file__).resolve().parent.parent / "results" / "cache"
@@ -58,8 +59,16 @@ def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
 
 
 def _is_retryable_error(exc: Exception) -> bool:
-    """Return True for rate-limit (429) and transient 5xx server errors."""
-    if isinstance(exc, (openai.RateLimitError, openai.InternalServerError)):
+    """Return True for rate-limit (429), transient 5xx, and connection/timeout errors."""
+    if isinstance(
+        exc,
+        (
+            openai.RateLimitError,
+            openai.InternalServerError,
+            openai.APIConnectionError,
+            httpx.TransportError,
+        ),
+    ):
         return True
     if isinstance(exc, openai.APIStatusError):
         return exc.status_code == 429 or 500 <= exc.status_code < 600

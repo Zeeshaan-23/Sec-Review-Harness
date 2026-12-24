@@ -11,10 +11,72 @@ from typing import Any, Sequence
 MAX_LIST_FILES = 300
 MAX_READ_LINES = 200
 MAX_GREP_HITS = 50
+BINARY_SNIFF_BYTES = 8192
+
+EXCLUDED_DIRS = frozenset(
+    {
+        "node_modules",
+        ".git",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "dist",
+        "build",
+        "coverage",
+    }
+)
+
+EXCLUDED_FILE_NAMES = frozenset(
+    {
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+    }
+)
+
+EXCLUDED_FILE_SUFFIXES = (
+    ".db",
+    ".sqlite",
+    ".sqlite3",
+    ".db-journal",
+    ".db-wal",
+    ".db-shm",
+)
 
 DEFAULT_VULN_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "known_vulns.json"
 
 _REQ_PIN_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*==\s*([^\s;#]+)")
+
+
+def _is_binary_file(path: Path) -> bool:
+    """Return True if the file contains a null byte in its first 8 KiB."""
+    try:
+        with path.open("rb") as fh:
+            chunk = fh.read(BINARY_SNIFF_BYTES)
+    except OSError:
+        return False
+    return b"\x00" in chunk
+
+
+def is_excluded_path(rel_posix: str, file_path: Path | None = None) -> bool:
+    """Return True if a repo-relative path or file must be hidden by the sandbox."""
+    parts = PurePosixPath(rel_posix.replace("\\", "/")).parts
+    if any(part in EXCLUDED_DIRS for part in parts):
+        return True
+
+    if parts:
+        name = parts[-1].lower()
+        if name == ".env" or (name.startswith(".env.") and name != ".env.example"):
+            return True
+        if name in EXCLUDED_FILE_NAMES:
+            return True
+        if name.endswith(EXCLUDED_FILE_SUFFIXES):
+            return True
+
+    if file_path is not None and file_path.is_file() and _is_binary_file(file_path):
+        return True
+
+    return False
 
 
 class SandboxError(PermissionError):
@@ -70,8 +132,11 @@ class Sandbox:
             raise SandboxError(f"Path escapes sandbox root: {rel_path!r}")
 
         rel_posix = candidate.relative_to(self.root).as_posix()
-        if rel_posix != "." and not self.is_in_scope(rel_posix):
-            raise SandboxError(f"Path is outside configured scope: {rel_path!r}")
+        if rel_posix != ".":
+            if not self.is_in_scope(rel_posix):
+                raise SandboxError(f"Path is outside configured scope: {rel_path!r}")
+            if is_excluded_path(rel_posix, candidate):
+                raise SandboxError(f"Path is excluded from sandbox: {rel_path!r}")
         return candidate
 
 
@@ -81,10 +146,11 @@ def _iter_scoped_files(sandbox: Sandbox, start_dir: Path | None = None) -> list[
     results: list[tuple[str, Path]] = []
 
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-        # Skip symlinked subdirectories that might point outside the sandbox.
+        # Skip excluded folders and symlinked subdirectories without walking into them.
         dirnames[:] = [
-            d for d in sorted(dirnames)
-            if not (Path(dirpath) / d).is_symlink()
+            d
+            for d in sorted(dirnames)
+            if d not in EXCLUDED_DIRS and not (Path(dirpath) / d).is_symlink()
         ]
         for filename in sorted(filenames):
             file_path = Path(dirpath) / filename
@@ -102,17 +168,27 @@ def _iter_scoped_files(sandbox: Sandbox, start_dir: Path | None = None) -> list[
                 continue
 
             rel_posix = file_path.relative_to(sandbox.root).as_posix()
-            if sandbox.is_in_scope(rel_posix):
-                results.append((rel_posix, target_path))
+            if not sandbox.is_in_scope(rel_posix):
+                continue
+            if is_excluded_path(rel_posix, target_path):
+                continue
+            results.append((rel_posix, target_path))
 
     results.sort(key=lambda item: item[0])
     return results
 
 
 def list_files(sandbox: Sandbox) -> list[str]:
-    """List repo-relative file paths within the sandbox scope (max 300)."""
+    """List repo-relative file paths within the sandbox scope (max 300 plus omission notice)."""
     files = _iter_scoped_files(sandbox)
-    return [rel_posix for rel_posix, _ in files[:MAX_LIST_FILES]]
+    paths = [rel_posix for rel_posix, _ in files]
+    if len(paths) > MAX_LIST_FILES:
+        omitted = len(paths) - MAX_LIST_FILES
+        return [
+            *paths[:MAX_LIST_FILES],
+            f"... ({omitted} more files omitted)",
+        ]
+    return paths
 
 
 def read_file(sandbox: Sandbox, path: str, start: int = 1, end: int = 200) -> str:
