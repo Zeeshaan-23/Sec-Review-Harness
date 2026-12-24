@@ -132,6 +132,7 @@ class ParseResult(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     dropped: list[DroppedFinding] = Field(default_factory=list)
     bad_json: bool = False
+    repaired: bool = False
     error: str | None = None
 
 
@@ -187,6 +188,54 @@ def load_tasks(folder: str | Path) -> list[Task]:
 
 
 _CODE_BLOCK_RE = re.compile(r"```(?:json)?\s*\n?([\s\S]*?)\n?```", re.IGNORECASE)
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_VALID_ESCAPES = frozenset('"\\/bfnrt')
+
+
+def _repair_invalid_json_escapes(text: str) -> str:
+    """Double invalid backslashes inside JSON strings, preserving valid escapes and pairs."""
+    out: list[str] = []
+    in_string = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if not in_string:
+            out.append(ch)
+            if ch == '"':
+                in_string = True
+            i += 1
+            continue
+
+        if ch == '"':
+            out.append(ch)
+            in_string = False
+            i += 1
+            continue
+
+        if ch == "\\":
+            if i + 1 >= n:
+                out.append("\\\\")
+                i += 1
+                continue
+            nxt = text[i + 1]
+            if nxt in _VALID_ESCAPES:
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+                continue
+            if nxt == "u" and i + 6 <= n and all(c in _HEX_DIGITS for c in text[i + 2 : i + 6]):
+                out.append(text[i : i + 6])
+                i += 6
+                continue
+            out.append("\\\\")
+            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
 
 
 def _extract_json_text(text: str) -> str:
@@ -203,15 +252,22 @@ def _extract_json_text(text: str) -> str:
 def parse_findings(text: str) -> ParseResult:
     """Parse a raw model reply into validated Finding objects.
 
-    Tolerates replies wrapped in a ```json code block. Drops invalid individual
-    findings with a recorded reason, and sets bad_json=True if the reply is not
-    a valid JSON list.
+    Tolerates replies wrapped in a ```json code block. If json.loads fails,
+    retries once after doubling invalid backslash escapes inside JSON strings.
+    Drops invalid individual findings with a recorded reason, and sets
+    bad_json=True if the reply is not a valid JSON list.
     """
     candidate = _extract_json_text(text)
+    repaired = False
     try:
         parsed = json.loads(candidate)
     except json.JSONDecodeError as exc:
-        return ParseResult(bad_json=True, error=f"Invalid JSON: {exc}")
+        repaired_candidate = _repair_invalid_json_escapes(candidate)
+        try:
+            parsed = json.loads(repaired_candidate)
+            repaired = True
+        except json.JSONDecodeError:
+            return ParseResult(bad_json=True, error=f"Invalid JSON: {exc}")
 
     if not isinstance(parsed, list):
         return ParseResult(
@@ -227,4 +283,4 @@ def parse_findings(text: str) -> ParseResult:
         except ValidationError as exc:
             dropped.append(DroppedFinding(index=idx, raw=item, reason=str(exc)))
 
-    return ParseResult(findings=findings, dropped=dropped)
+    return ParseResult(findings=findings, dropped=dropped, repaired=repaired)

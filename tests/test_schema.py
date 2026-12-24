@@ -93,8 +93,31 @@ def test_parse_findings_drops_invalid_item_keeps_valid() -> None:
 def test_parse_findings_bad_json() -> None:
     result = parse_findings("not valid json at all [")
     assert result.bad_json is True
+    assert result.repaired is False
     assert result.findings == []
     assert result.error is not None
+
+
+def test_parse_findings_repairs_invalid_backslash_escapes() -> None:
+    raw = (
+        '[{"vuln_class": "sql_injection", "file": "routes/orders.js", '
+        '"line_start": 10, "line_end": 12, "evidence": "id = req.query.id", '
+        '"severity": "high", "explanation": "Regex ^\\d+$ does not protect SQL."}]'
+    )
+    result = parse_findings(raw)
+    assert result.bad_json is False
+    assert result.repaired is True
+    assert len(result.findings) == 1
+    assert result.findings[0].explanation == "Regex ^\\d+$ does not protect SQL."
+
+
+def test_parse_findings_valid_json_and_escaped_backslash_unchanged() -> None:
+    payload = json.dumps([_valid_finding_dict(explanation="Already valid \\d pattern.")])
+    result = parse_findings(payload)
+    assert result.bad_json is False
+    assert result.repaired is False
+    assert len(result.findings) == 1
+    assert result.findings[0].explanation == "Already valid \\d pattern."
 
 
 def test_load_task_and_clean_app(tmp_path: Path) -> None:

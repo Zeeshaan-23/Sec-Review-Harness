@@ -55,3 +55,8 @@
 - Why: all 3 whole-app runs were cut off before submitting, so they scored 0/12. That measured the cut-off, not the agent's skill.
 - Rejected for now: a bigger budget. It costs more, and a run that still hits the limit would lose everything again.
 - Trade-off: files the agent hasn't read yet stay unreviewed, and the final call can go slightly over the budget.
+
+## Show the reviewer only the app's own source files
+- Decision: hide dependencies, secrets, databases and lock files. V0 and the agent see exactly the same files.
+- Why: node_modules filled the 300-file list, so the agent never saw routes/ or views/. Every earlier D09 score is invalid.
+- Lesson: a 0% score can be a harness bug. Check what the agent could see before blaming the model.
