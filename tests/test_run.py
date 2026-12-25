@@ -10,7 +10,7 @@ import pytest
 
 from agent.llm import DailyLimitError, LLMClient, LLMResponse, PROVIDERS
 from agent.loop import AgentConfig, run_agent
-from agent.schema import Task
+from agent.schema import GroundTruthBug, Task
 from evals.run import (
     CSV_COLUMNS,
     compute_summary_stats,
@@ -312,9 +312,10 @@ def test_v1_vs_v2_verifier_behavior(tmp_path: Path) -> None:
 
 
 def test_summary_pooled_metrics_incomplete_and_whole_app_separate() -> None:
-    t1 = Task(id="T1", split="dev", target="x", scope=["a.js"])
-    t2 = Task(id="T2", split="dev", target="x", scope=["b.js"])
-    t_all = Task(id="T_ALL", split="dev", target="x", scope=[])
+    bug = GroundTruthBug(id="B1", vuln_class="xss", file="a.js", line_start=1, line_end=1)
+    t1 = Task(id="T1", split="dev", target="x", scope=["a.js"], ground_truth=[bug])
+    t2 = Task(id="T2", split="dev", target="x", scope=["b.js"], ground_truth=[bug])
+    t_all = Task(id="T_ALL", split="dev", target="x", scope=[], ground_truth=[bug])
 
     rows = [
         # Trial 1 complete: pooled tp=2, fp=1, misses=1 -> recall=2/3, precision=2/3
@@ -343,3 +344,91 @@ def test_summary_pooled_metrics_incomplete_and_whole_app_separate() -> None:
     assert "Scoped tasks (T1, T2)" in table
     assert "Whole-app tasks (T_ALL)" in table
     assert "incomplete trials excluded from averages: 3" in table
+
+
+def _add_clean_task(repo: Path) -> None:
+    (repo / "tasks" / "dev" / "T_CLEAN.yaml").write_text(
+        "id: T_CLEAN\nsplit: dev\ntarget: targets/mini\nscope: []\nground_truth: []\n",
+        encoding="utf-8",
+    )
+
+
+def test_clean_task_scores_every_finding_as_false_positive(tmp_path: Path, capsys) -> None:
+    repo = _make_eval_repo(tmp_path)
+    _add_clean_task(repo)
+    finding = (
+        '[{"vuln_class": "hardcoded_secret", "file": "a.js", "line_start": 1, "line_end": 1, '
+        '"evidence": "const secret = \'abc123\';", "severity": "high", "explanation": "x"}]'
+    )
+
+    def factory(provider: str, trial: int) -> LLMClient:
+        # One reply per file (a.js, b.js): trial 1 raises one false alarm, trial 2 none.
+        first = finding if trial == 1 else "[]"
+        return _ScriptedClient(
+            provider=provider,
+            model=PROVIDERS[provider]["model"],
+            trial=trial,
+            responses=[LLMResponse(text=first), LLMResponse(text="[]")],
+        )
+
+    rows, failed = run_eval(
+        split="dev",
+        models=["gemini-lite"],
+        trials=2,
+        variant="V0S",
+        task_ids=["T_CLEAN"],
+        out_csv=tmp_path / "clean.csv",
+        repo_root=repo,
+        client_factory=factory,
+        traces_dir=tmp_path / "traces",
+    )
+    assert failed == []
+    assert [(r["tp"], r["fp"], r["misses"], r["recall"]) for r in rows] == [
+        ("0", "1", "0", ""),
+        ("0", "0", "0", ""),
+    ]
+    out = capsys.readouterr().out
+    assert "Clean tasks (T_CLEAN)" in out
+    assert "0.500 (0.000-1.000)" in out
+    assert "Whole-app tasks" not in out
+    assert "Recall" not in out
+
+
+def test_clean_rows_do_not_change_recall_or_precision_tables() -> None:
+    bug = GroundTruthBug(id="B1", vuln_class="xss", file="a.js", line_start=1, line_end=1)
+    whole = Task(id="T_ALL", split="dev", target="x", scope=[], ground_truth=[bug])
+    clean = Task(id="T_CLEAN", split="dev", target="y", scope=[])
+    base = {"model": "m", "variant": "V3", "trial": "1", "steps": "1", "tokens": "10", "latency_s": "1.0", "fabrication_rate": "0.0"}
+    rows = [
+        {**base, "task": "T_ALL", "tp": "1", "fp": "0", "misses": "0"},
+        {**base, "task": "T_CLEAN", "tp": "0", "fp": "7", "misses": "0"},
+    ]
+    table = format_summary_table(rows, [whole, clean], expected_trials=[1])
+    whole_part, clean_part = table.split("=== Clean tasks")
+    assert whole_part.count("1.000 (1.000-1.000)") == 2  # recall and precision untouched
+    assert "7.000 (7.000-7.000)" in clean_part
+
+
+@pytest.mark.parametrize("variant", ["V0", "V1", "V2"])
+def test_variants_naming_target_are_skipped_on_clean_tasks(tmp_path: Path, capsys, variant: str) -> None:
+    repo = _make_eval_repo(tmp_path)
+    _add_clean_task(repo)
+
+    def factory(provider: str, trial: int) -> LLMClient:
+        return _ScriptedClient(
+            provider=provider, model=PROVIDERS[provider]["model"], trial=trial, responses=[]
+        )
+
+    rows, failed = run_eval(
+        split="dev",
+        models=["gemini-lite"],
+        trials=1,
+        variant=variant,
+        task_ids=["T_CLEAN"],
+        out_csv=tmp_path / "clean.csv",
+        repo_root=repo,
+        client_factory=factory,
+        traces_dir=tmp_path / "traces",
+    )
+    assert rows == [] and failed == []
+    assert "folder name" in capsys.readouterr().out

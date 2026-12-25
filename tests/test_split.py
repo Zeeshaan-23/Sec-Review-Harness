@@ -233,7 +233,8 @@ def test_run_py_routes_v3_to_run_split_and_leaves_v2_unchanged(tmp_path: Path, m
     tasks_dev = repo_root / "tasks" / "dev"
     tasks_dev.mkdir(parents=True)
     (tasks_dev / "T1.yaml").write_text(
-        "id: T1\nsplit: dev\ntarget: targets/app\nscope:\n  - routes/a.js\nground_truth: []\n",
+        "id: T1\nsplit: dev\ntarget: targets/app\nscope:\n  - routes/a.js\nground_truth:\n"
+        "  - {id: G1, vuln_class: xss, file: routes/a.js, line_start: 1, line_end: 1}\n",
         encoding="utf-8",
     )
 

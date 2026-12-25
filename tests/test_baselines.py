@@ -172,7 +172,8 @@ def test_run_py_routes_only_v0_to_run_raw(tmp_path: Path, monkeypatch) -> None:
     tasks_dev = repo_root / "tasks" / "dev"
     tasks_dev.mkdir(parents=True)
     (tasks_dev / "B01.yaml").write_text(
-        "id: B01\nsplit: dev\ntarget: targets/app\nscope:\n  - small.js\nground_truth: []\n",
+        "id: B01\nsplit: dev\ntarget: targets/app\nscope:\n  - small.js\nground_truth:\n"
+        "  - {id: G1, vuln_class: xss, file: small.js, line_start: 1, line_end: 1}\n",
         encoding="utf-8",
     )
 

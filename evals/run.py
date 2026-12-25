@@ -31,6 +31,10 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "V3": {"runner": "split"},
 }
 
+# These variants write the target folder name into the prompt. On a clean task a name
+# like "catercart-fixed" tells the model the answer, so run_eval skips that combination.
+VARIANTS_NAMING_TARGET = frozenset({"V0", "V1", "V2"})
+
 CSV_COLUMNS: list[str] = [
     "run_id",
     "timestamp",
@@ -72,6 +76,7 @@ class RunSummaryStats:
     recall_values: list[float] = field(default_factory=list)
     precision_values: list[float] = field(default_factory=list)
     fabrication_rates: list[float] = field(default_factory=list)
+    fp_per_run: list[float] = field(default_factory=list)
     mean_steps: float = 0.0
     mean_tokens: float = 0.0
     mean_latency_s: float = 0.0
@@ -219,6 +224,7 @@ def compute_summary_stats(
             fp_sum = sum(int(r["fp"]) for r in selected_rows)
             misses_sum = sum(int(r["misses"]) for r in selected_rows)
 
+            stats.fp_per_run.append(fp_sum / len(selected_rows))
             if tp_sum + misses_sum > 0:
                 stats.recall_values.append(tp_sum / (tp_sum + misses_sum))
             if tp_sum + fp_sum > 0:
@@ -250,15 +256,59 @@ def compute_summary_stats(
     return results
 
 
+def is_clean_task(task: Task) -> bool:
+    """Return True if a task has no planted bugs, so every finding is a false positive."""
+    return not task.ground_truth
+
+
+def _format_clean_table(
+    rows: list[dict[str, str]],
+    clean_tasks: list[Task],
+    *,
+    expected_trials: list[int] | None = None,
+) -> str:
+    """Format the clean-task table: false positives per run, with no recall or precision."""
+    task_names = ", ".join(t.id for t in clean_tasks)
+    lines = [
+        f"\n=== Clean tasks ({task_names}) ===",
+        f"{'Model':<26} {'Var':<4} {'Trials':<12} {'FP per run (min-max)':<24} {'Fab':<7} {'Steps':<6} {'Tokens':<8} {'Lat(s)':<7}",
+        "-" * 100,
+    ]
+    stats_list = compute_summary_stats(
+        rows, clean_tasks, group_name="Clean tasks", expected_trials=expected_trials
+    )
+    if not stats_list:
+        lines.append("(no rows)")
+    for s in stats_list:
+        trials_str = f"{len(s.complete_trials)} done"
+        if s.incomplete_trials:
+            trials_str = f"{len(s.complete_trials)} (inc:{','.join(str(t) for t in s.incomplete_trials)})"
+        fab_str = (
+            f"{sum(s.fabrication_rates) / len(s.fabrication_rates):.3f}"
+            if s.fabrication_rates
+            else "n/a"
+        )
+        lines.append(
+            f"{s.model:<26} {s.variant:<4} {trials_str:<12} "
+            f"{_fmt_metric_range(s.fp_per_run):<24} "
+            f"{fab_str:<7} {s.mean_steps:<6.1f} {s.mean_tokens:<8.0f} {s.mean_latency_s:<7.2f}"
+        )
+        if s.incomplete_trials:
+            inc_str = ", ".join(str(t) for t in s.incomplete_trials)
+            lines.append(f"  incomplete trials excluded from averages: {inc_str}")
+    return "\n".join(lines)
+
+
 def format_summary_table(
     rows: list[dict[str, str]],
     tasks: list[Task],
     *,
     expected_trials: list[int] | None = None,
 ) -> str:
-    """Format separate summary tables for scoped tasks and whole-app tasks."""
-    scoped_tasks = [t for t in tasks if t.scope]
-    whole_app_tasks = [t for t in tasks if not t.scope]
+    """Format separate summary tables for scoped, whole-app and clean tasks."""
+    clean_tasks = [t for t in tasks if is_clean_task(t)]
+    scoped_tasks = [t for t in tasks if t.scope and not is_clean_task(t)]
+    whole_app_tasks = [t for t in tasks if not t.scope and not is_clean_task(t)]
 
     sections: list[str] = []
     for label, group in (
@@ -299,6 +349,9 @@ def format_summary_table(
                 lines.append(f"  incomplete trials excluded from averages: {inc_str}")
         sections.append("\n".join(lines))
 
+    if clean_tasks:
+        sections.append(_format_clean_table(rows, clean_tasks, expected_trials=expected_trials))
+
     return "\n".join(sections)
 
 
@@ -333,6 +386,14 @@ def run_eval(
             raise ValueError(f"Task(s) not found in tasks/{split}: {', '.join(sorted(missing))}")
     else:
         selected_tasks = all_tasks
+
+    if variant in VARIANTS_NAMING_TARGET:
+        for task in [t for t in selected_tasks if is_clean_task(t)]:
+            print(
+                f"[skip] {task.id}: {variant} puts the target folder name in its prompt, "
+                "which could reveal that this app is clean."
+            )
+        selected_tasks = [t for t in selected_tasks if not is_clean_task(t)]
 
     current_commit = get_git_commit(repo_root)
     existing_rows = _load_existing_rows(out_csv)
@@ -525,7 +586,7 @@ def main(argv: list[str] | None = None) -> int:
         "--variant",
         choices=tuple(VARIANTS),
         default="V2",
-        help="Agent variant to evaluate (V1 or V2, default: V2).",
+        help="Review variant to evaluate (default: V2).",
     )
     parser.add_argument("--tasks", default="", help="Optional comma-separated task IDs (e.g. D01,D02).")
     parser.add_argument("--out", default=str(DEFAULT_OUT_CSV), help="Output CSV path (default: results/results.csv).")
