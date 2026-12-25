@@ -4,7 +4,7 @@
 
 This project answers a simple question with real numbers: *can a large language model act as an automated web-app security reviewer, and how reliably?* Instead of wiring an LLM to a prompt and eyeballing the output, it treats the agent as a system to be **measured** — scored on precision, recall, hallucination rate, cost, and latency against apps with a known set of planted bugs.
 
-> **Status:** active work-in-progress. The agent and a resumable batch eval runner work, and the first 3-trial results on the practice app are in. Baselines, clean and held-out apps, and the dashboard come next. See the [Roadmap](#roadmap).
+> **Status:** active work-in-progress. The agent, four LLM review variants, a Semgrep baseline and a clean-app test all run on one practice app. A second app, held-out apps and the dashboard come next. See the [Roadmap](#roadmap).
 
 ---
 
@@ -83,27 +83,57 @@ This is the centerpiece.
 - **Resumable batch runner:** runs tasks x models x trials, writes one CSV row per run with the git commit it came from, skips finished runs, and stops cleanly at a provider's daily limit.
 - **Pooled scoring:** every bug counts equally. The whole-app task is reported separately because it repeats the same 12 bugs as the smaller tasks.
 - **Dev vs. held-out split:** the harness is tuned on "dev" apps, and final numbers will be reported on **unseen "held-out" apps** (planned) — a deliberate guard against overfitting the tool to its own test set.
-- **Planned baselines & ablations:** a raw single-prompt model ("V0", no agent loop) and **Semgrep** (a standard static analyzer) as comparison points, plus measured before/after for each harness improvement.
+- **Baselines:** a raw single prompt (V0), a raw prompt per file (V0S) and **Semgrep**, a standard static analyzer, all scored by the same scorer.
+- **Clean-app test:** task D10 has no planted bugs, so every finding is a false positive. It gets its own table and never touches recall.
 
 ---
 
 ## Results so far
 
-### First full practice batch
+These are **development results on one practice app with one main model** (Gemini 3.5 Flash-Lite, 3 trials). They are not a final benchmark.
 
-Gemini 3.5 Flash-Lite, agent with verifier (variant V2), 3 trials per task. These are **development results on one practice app, not final benchmark scores**.
+The four LLM variants:
+- **V0**: one plain prompt with all the files in it. No tools.
+- **V2**: the agent. It explores with tools, and a verifier checks every quote.
+- **V3**: the agent and verifier again, but with a fresh, short review for each file.
+- **V0S**: one plain prompt per file. No tools and no verifier. This is the control for V3.
 
-| Tasks | Bugs per trial | Recall, mean (min-max) | False positives | Mean steps | Mean tokens |
-| --- | --- | --- | --- | --- | --- |
-| D01-D08, one area each | 12 | **0.667 (0.500-0.833)** | 0 | 4.0 | 11,008 |
-| D09, whole app at once | 12 | 0.000 (0.000-0.000) | 0 | 7.3 | 65,497 |
+| Variant | Small tasks (D01-D08): recall, mean (min-max) | False positives, 3 trials | Tokens per task | Whole app (D09): recall, mean (min-max) | Bugs found per trial, of 12 | False positives, 3 trials | Tokens per run |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| V0 | **0.944** (0.917-1.000) | 0 | 2,782 | 0.250 (0.167-0.333) | 3, 4, 2 | 0 | 24,804 |
+| V2 | 0.667 (0.500-0.833) | 0 | 11,008 | 0.083 (0.083-0.083) | 1, 1, 1 | 0 | 60,992 |
+| V3 | 0.778 (0.750-0.833) | 1 | 14,317 | 0.833 (0.750-1.000) | 9, 9, 12 | 1 | 136,350 |
+| V0S | 0.889 (0.833-0.917) | 0 | 3,277 | **0.889** (0.833-0.917) | 11, 10, 11 | 0 | 31,433 |
 
-Across the 24 runs on D01-D08, the agent reported 25 findings: 24 correct and 1 near miss (counted separately from false positives).
+D01-D08 together contain the same 12 bugs as D09. The difference is that each small task points at one area of the app.
 
-**How to read this**
-- Precision is not a headline number yet. Every task so far contains a bug, so false alarms on clean code are still untested.
-- The whole-app task is unsolved. All three runs hit the token budget before submitting. Asking for a final answer near the budget changed the result from 0, 0, 0 to 0, 1, 0 bugs out of 12, which is too small to call an improvement.
-- The hardcoded secret task was missed in all 3 trials. In the trace inspected so far, the agent opened the right file and still reported nothing.
+**Main lesson: splitting the app by file gives the gain.** With the whole app in one message, V0 finds 2 to 4 of the 12 bugs. One file at a time, the same plain prompt finds 10 or 11. V0S does about as well as V3 for roughly a quarter of the tokens, so the tools and the verifier have not shown a benefit on this app.
+
+V0S loses one bug in every whole-app trial partly because of a scoring rule. Two planted price bugs sit three lines apart, and V0S describes both in one finding. One finding can match only one bug.
+
+### False alarms on a clean app
+
+Task D10 reviews a clean copy of the app, so every finding is a false alarm. Each reviewer ran 3 times, except Semgrep, which gives the same answer every time.
+
+| Reviewer | False alarms per run | Tokens per run |
+| --- | --- | --- |
+| V0S | 0, 0, 0 | 29,592 |
+| V3 | 0, 0, 0 | 117,257 |
+| Semgrep | 3 | none |
+
+In one V3 run, the review of `routes/orders.js` ran out of tokens, so that zero is weaker than the others. This is also a single, carefully written app. It does not prove that the reviewers never raise false alarms.
+
+V0 and V2 are not in this test. Their prompt includes the folder name `catercart-fixed`, which would tell the model that the app is clean.
+
+### Compared with Semgrep
+
+Semgrep Community Edition 1.190.0, with the `p/default` and `p/owasp-top-ten` rules on the same files, found **3 of the 12 bugs** with 3 false positives. It caught the unsafe JWT decode, the XSS and the path traversal. Results that fit none of the 14 classes count as false positives; there was one, a CSRF reminder.
+
+### A harness bug that looked like a bad model
+
+The first whole-app runs scored 0 out of 12. The cause was my harness: `node_modules` filled the 300-file list, so the agent was never shown `routes/` or `views/`. Those scores are invalid. They are the D09 rows in `results/results.csv` and all of `results/d09_final_answer.csv`. The V2 numbers above come from the fixed re-run in `results/d09_fair.csv`.
+
+The lesson: before blaming the model for a zero, check what it was allowed to see.
 
 ### Harness fixes found by reading traces
 
@@ -120,10 +150,10 @@ Each row is from development runs on a single task (D01):
 
 ## Tech stack
 
-- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (86 passing tests), **Streamlit** (dashboard, planned).
+- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (112 passing tests), **Streamlit** (dashboard, planned).
 - **LLMs:** Gemini + Groq `gpt-oss-120b` behind a unified, cached, retrying client.
 - **Target app under review:** Node/Express + SQLite + EJS.
-- **Baseline tool:** Semgrep (planned).
+- **Baseline tool:** Semgrep Community Edition, in its own virtual environment.
 
 ---
 
@@ -136,18 +166,21 @@ agent/
   llm.py         # multi-provider client: cache, retries, cost/latency
   prompts.py     # system prompt + submit_findings spec
   loop.py        # the agent loop + guards + JSONL traces
+  split.py       # V3: a fresh agent review for each file, then merge
   verify.py      # citation verifier (anti-hallucination)
 evals/
   score.py       # scorer + match rule + metrics
   run.py         # resumable batch runner + summary tables
-  baselines.py   # baseline comparisons (placeholder)
+  baselines.py   # V0 and V0S: plain prompts, no tools
+  semgrep_baseline.py  # runs and scores Semgrep
+  semgrep_map.yaml     # Semgrep rules/CWEs -> the 14 classes
 scripts/
   run_one.py     # run a single task against one model
 tasks/
-  dev/           # dev-split task files (YAML)
+  dev/           # dev tasks (YAML): D01-D08 small, D09 whole app, D10 clean app
 targets/
   catercart/         # deliberately-vulnerable practice app (12 bugs)
-  catercart-fixed/   # clean reference copy (never exposed to the agent)
+  catercart-fixed/   # clean copy, used only for the false alarm test (D10)
 data/
   known_vulns.json   # known-vulnerable package versions
 dashboard/
@@ -156,7 +189,12 @@ docs/
   SCORING.md             # vuln classes, finding schema, match rule, metrics
   catercart_ground_truth.md
 results/
-  results.csv    # one row per eval run
+  v0_repaired.csv, v3.csv, v0s.csv   # results per variant, one row per run
+  results.csv    # first batch: V2 on D01-D08 (its D09 rows are invalid)
+  d09_fair.csv   # V2 on the whole app, after the node_modules fix
+  clean.csv      # false alarms on the clean app
+  groq_v0s.csv   # second model
+  semgrep.csv    # Semgrep baseline
   traces/        # per-run JSONL traces (generated locally, not committed)
   cache/         # LLM response cache
 tests/           # unit tests
@@ -188,7 +226,12 @@ python -m pytest
 python scripts/run_one.py --task D01 --model groq
 
 # 6. Run a batch: every dev task, 3 trials (re-run the same command to resume)
-python -m evals.run --split dev --models gemini-lite --trials 3 --variant V2
+python -m evals.run --split dev --models gemini-lite --trials 3 --variant V0S --out results/my_run.csv
+
+# 7. Optional: the Semgrep baseline, in its own environment (Windows paths)
+python -m venv .venv-semgrep
+.\.venv-semgrep\Scripts\python.exe -m pip install semgrep
+python -m evals.semgrep_baseline --out results/my_semgrep.csv
 ```
 
 ---
@@ -201,9 +244,12 @@ python -m evals.run --split dev --models gemini-lite --trials 3 --variant V2
 - [x] Vulnerable target app with 12 labeled bugs + first live runs
 - [x] Batch eval runner (tasks x models x trials)
 - [x] First 3-trial practice batch (Gemini 3.5 Flash-Lite)
-- [ ] Baselines: raw single-prompt model + Semgrep (next)
-- [ ] Ablation study (measure each harness improvement)
-- [ ] Second target app, clean apps and held-out apps (e.g. OWASP Juice Shop)
+- [x] Baselines: raw prompt (V0), raw prompt per file (V0S), Semgrep
+- [x] File-by-file review (V3) and its control (V0S)
+- [x] False alarm test on a clean app
+- [ ] Second practice app, to check that the lesson holds beyond CaterCart (next)
+- [ ] Full ablation study, including V1 (agent without the verifier)
+- [ ] Held-out apps (e.g. OWASP Juice Shop)
 - [ ] Streamlit results dashboard
 - [ ] Final analysis write-up
 

@@ -85,6 +85,7 @@
 ## Test on an app with no planted bugs (D10) (to review)
 - Decision: D10 reviews the clean CaterCart copy. Every finding is a false positive, and the result gets its own table: false positives per run.
 - Why: every other task has a bug in it, so a reviewer that always shouts "bug" would look good.
+- Result: V0S and V3 both raised 0 false alarms in 3 trials each. One file in one V3 run was cut off by the token limit.
 - Rejected: mixing D10 into recall or precision. Recall has no meaning when there is nothing to find.
 - Trade-off: "clean" means I planted nothing. A finding could still be a real weakness, so I read each one before calling it a false alarm.
 
