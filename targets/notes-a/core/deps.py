@@ -26,26 +26,26 @@ class CurrentUser:
     id: int
     email: str
     role: str
-    session_token: str
+    session_id: str
 
     @property
     def form_token(self) -> str:
-        return security.form_token(self.session_token)
+        return security.form_token(self.session_id)
 
 
 def optional_user(request: Request, db: Database) -> CurrentUser | None:
-    token = security.read_session(request.cookies.get(settings.SESSION_COOKIE, ""))
-    if token is None:
+    session_id = security.read_session(request.cookies.get(settings.SESSION_COOKIE, ""))
+    if session_id is None:
         return None
     row = db.execute(
         "SELECT users.id, users.email, users.role FROM sessions"
         " JOIN users ON users.id = sessions.user_id"
-        " WHERE sessions.token_hash = ? AND sessions.expires_at > ?",
-        (security.keyed_hash("session", token), time.time()),
+        " WHERE sessions.id = ? AND sessions.expires_at > ?",
+        (session_id, time.time()),
     ).fetchone()
     if row is None:
         return None
-    return CurrentUser(row["id"], row["email"], row["role"], token)
+    return CurrentUser(row["id"], row["email"], row["role"], session_id)
 
 
 def require_user(

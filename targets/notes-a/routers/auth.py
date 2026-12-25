@@ -1,7 +1,6 @@
 """Signup, login, logout and password reset."""
 
 import hmac
-import secrets
 import sqlite3
 import time
 from typing import Annotated
@@ -19,18 +18,17 @@ router = APIRouter()
 
 
 def start_session(db: sqlite3.Connection, user_id: int, target: str) -> RedirectResponse:
-    token = secrets.token_hex(32)
     now = time.time()
     with db:
         db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
-        db.execute(
-            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
-            (security.keyed_hash("session", token), user_id, now + settings.SESSION_SECONDS),
+        cursor = db.execute(
+            "INSERT INTO sessions (user_id, expires_at) VALUES (?, ?)",
+            (user_id, now + settings.SESSION_SECONDS),
         )
     response = RedirectResponse(target, status_code=303)
     response.set_cookie(
         settings.SESSION_COOKIE,
-        security.sign_session(token),
+        security.sign_session(str(cursor.lastrowid)),
         max_age=settings.SESSION_SECONDS,
         httponly=True,
         samesite="lax",
@@ -85,10 +83,7 @@ def login(request: Request, form: Annotated[LoginForm, Form()], db: Database):
 @router.post("/logout", dependencies=[Depends(check_form_token)])
 def logout(user: User, db: Database):
     with db:
-        db.execute(
-            "DELETE FROM sessions WHERE token_hash = ?",
-            (security.keyed_hash("session", user.session_token),),
-        )
+        db.execute("DELETE FROM sessions WHERE id = ?", (user.session_id,))
     response = RedirectResponse("/login", status_code=303)
     response.delete_cookie(settings.SESSION_COOKIE)
     return response

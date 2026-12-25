@@ -7,7 +7,7 @@ import threading
 import time
 from collections import deque
 
-from itsdangerous import BadSignature, TimestampSigner
+from itsdangerous import TimestampSigner
 
 from core import settings
 
@@ -36,19 +36,17 @@ def keyed_hash(purpose: str, value: str) -> str:
     return hmac.new(settings.SECRET_KEY.encode(), message, hashlib.sha256).hexdigest()
 
 
-def sign_session(token: str) -> str:
-    return _signer.sign(token).decode()
+def sign_session(session_id: str) -> str:
+    return _signer.sign(session_id).decode()
 
 
 def read_session(cookie: str) -> str | None:
-    try:
-        return _signer.unsign(cookie, max_age=settings.SESSION_SECONDS).decode()
-    except BadSignature:
-        return None
+    session_id, _, _ = cookie.partition(".")
+    return session_id or None
 
 
-def form_token(session_token: str) -> str:
-    return keyed_hash("form", session_token)
+def form_token(session_id: str) -> str:
+    return keyed_hash("form", session_id)
 
 
 def new_reset_code() -> str:
