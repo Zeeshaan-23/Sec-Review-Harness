@@ -107,7 +107,7 @@ The four LLM variants:
 
 D01-D08 together contain the same 12 bugs as D09. The difference is that each small task points at one area of the app.
 
-**Main lesson: splitting the app by file gives the gain.** With the whole app in one message, V0 finds 2 to 4 of the 12 bugs. One file at a time, the same plain prompt finds 10 or 11. V0S does about as well as V3 for roughly a quarter of the tokens, so the tools and the verifier have not shown a benefit on this app.
+**Main lesson: splitting the app by file gives the gain.** With the whole app in one message, V0 finds 2 to 4 of the 12 bugs. One file at a time, with the same instructions, it finds 10 or 11. V0S does about as well as V3 for roughly a quarter of the tokens, so the tools and the verifier have not shown a benefit on this app.
 
 V0S loses one bug in every whole-app trial partly because of a scoring rule. Two planted price bugs sit three lines apart, and V0S describes both in one finding. One finding can match only one bug.
 
@@ -129,9 +129,20 @@ V0 and V2 are not in this test. Their prompt includes the folder name `catercart
 
 Semgrep Community Edition 1.190.0, with the `p/default` and `p/owasp-top-ten` rules on the same files, found **3 of the 12 bugs** with 3 false positives. It caught the unsafe JWT decode, the XSS and the path traversal. Results that fit none of the 14 classes count as false positives; there was one, a CSRF reminder.
 
+### A second model
+
+The same V0S review with Groq `gpt-oss-120b` on the whole app, 3 trials:
+
+| Model | Recall, mean (min-max) | Bugs found per trial, of 12 | False positives, 3 trials | Findings that failed the quote check | Tokens per run |
+| --- | --- | --- | --- | --- | --- |
+| Gemini 3.5 Flash-Lite | 0.889 (0.833-0.917) | 11, 10, 11 | 0 | 2.8% | 31,433 |
+| gpt-oss-120b | 0.694 (0.667-0.750) | 8, 8, 9 | 0 | 27.4% | 33,513 |
+
+A failed quote check means that the quoted code or line numbers don't match the file. The bug itself can still be real. V0S has no verifier, so these findings are kept and scored. Only V0S has been run on this model, so there is no test yet of whether splitting helps it too.
+
 ### A harness bug that looked like a bad model
 
-The first whole-app runs scored 0 out of 12. The cause was my harness: `node_modules` filled the 300-file list, so the agent was never shown `routes/` or `views/`. Those scores are invalid. They are the D09 rows in `results/results.csv` and all of `results/d09_final_answer.csv`. The V2 numbers above come from the fixed re-run in `results/d09_fair.csv`.
+The first whole-app runs scored 0 out of 12, but they were not a fair test. `node_modules` filled the 300-file list, so the agent was never shown `routes/` or `views/`. Those scores are invalid. They are the D09 rows in `results/results.csv` and all of `results/d09_final_answer.csv`. The V2 numbers above come from the fixed re-run in `results/d09_fair.csv`. V2 still found only 1 of 12 there, and every run hit the token budget.
 
 The lesson: before blaming the model for a zero, check what it was allowed to see.
 

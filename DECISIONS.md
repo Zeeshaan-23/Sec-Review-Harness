@@ -71,6 +71,7 @@
 - Decision: add a control that sends each file in one plain call, with no tools and no verifier, then merges the findings.
 - Why: V3 changed several things at once: small context, tools and the verifier. I couldn't tell which one helped.
 - Result (whole app, 12 bugs, 3 trials): V0S found 11, 10, 11 with 31,433 tokens per run. V3 found 9, 9, 12 with 136,350. V0, with everything in one message, found 3, 4, 2.
+- Second model (Groq gpt-oss-120b, V0S only): 8, 8, 9 bugs, no false positives, but 27.4% of findings failed the quote check. Gemini had 2.8%. The verifier may matter more for this model, and I have not tested that.
 - What it means: splitting by file gives the gain. On this app, tools and the verifier have not shown a benefit yet.
 - Rejected: reporting V3's gain as proof that the agent works.
 - Trade-off: V0S sees one file at a time, so a bug that needs two files to understand can be missed. This app may not test that enough.

@@ -31,3 +31,44 @@
 ### Next
 - Wire `evals/run.py` and `evals/baselines.py` to run end-to-end evals on CaterCart.
 - Run baseline comparisons across configured models and inspect traces/scores.
+
+## 2026-12-22
+### Done
+- Added the CaterCart dev tasks.
+- The loop now catches repeated reads by overlapping line ranges, and the prompt requires `submit_findings`.
+- Verified findings are kept no matter how a run ends.
+
+## 2026-12-23
+### Done
+- Wrote the README.
+- The verifier matches quoted evidence line by line and allows gaps.
+- Saved answers are kept per trial. Added rate-limit handling and Gemini tool loops.
+- Built the resumable batch runner (`evals/run.py`) and ran the first full dev batch.
+- The agent is asked for a final answer near the token budget.
+
+## 2026-12-24
+### Done
+- Added V0, the single-prompt baseline.
+- Repaired invalid JSON escapes in model replies and re-scored V0.
+- Added V3, which reviews one file at a time, and saved its results.
+
+### Problems fixed
+- `node_modules` filled the 300-file list, so the agent never saw `routes/` or `views/`. Dependencies, secrets and databases are now hidden. Earlier D09 scores are invalid; the fair re-run is `results/d09_fair.csv`.
+
+## 2026-12-25
+### Done
+- Added V0S, the control for V3. It found 11, 10, 11 of 12 bugs on the whole app for about a quarter of V3's tokens.
+- Added D10, a clean app, with its own false alarm table. V0S and V3 raised 0 false alarms in 3 trials each.
+- Ran V0S on a second model, Groq gpt-oss-120b: 8, 8, 9 of 12 bugs.
+- Added the Semgrep baseline: 3 of 12 bugs, 3 false positives.
+- Rewrote the README results and removed the invalid D09 numbers.
+- All 112 pytest tests passing.
+
+### Found
+- V0, V1 and V2 put the target folder name in the prompt, so they can't be used on `catercart-fixed`.
+- CC1 and CC12 are three lines apart. A reviewer that reports both in one finding gets credit for one.
+
+### Next
+- Review the DECISIONS entries marked "(to review)".
+- Build a second practice app and check whether splitting by file still wins.
+- Run V0 and V3 on Groq, to see whether splitting and the verifier help that model.
