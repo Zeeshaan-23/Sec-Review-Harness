@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Your notes</h1>
+<form method="get" action="/notes">
+  <label>Search <input name="q" value="{{ q }}" maxlength="100"></label>
+  <button>Search</button>
+</form>
+<ul>
+  {% for note in notes %}
+  <li><a href="/notes/{{ note.id }}">{{ note.title }}</a> {{ note.updated_at }}</li>
+  {% else %}
+  <li>No notes found.</li>
+  {% endfor %}
+</ul>
+<h2>New note</h2>
+<form method="post" action="/notes">
+  {% include "form_token.html" %}
+  <label>Title <input name="title" maxlength="200" required></label>
+  <label>Text <textarea name="body"></textarea></label>
+  <button>Save</button>
+</form>
+<h2>Export</h2>
+<form method="post" action="/export">
+  {% include "form_token.html" %}
+  <select name="format"><option>json</option><option>txt</option></select>
+  <button>Export</button>
+</form>
+{% endblock %}

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ note.title }}{% endblock %}
+{% block content %}
+<form method="post" action="/notes/{{ note.id }}">
+  {% include "form_token.html" %}
+  <label>Title <input name="title" value="{{ note.title }}" maxlength="200" required></label>
+  <label>Text <textarea name="body">{{ note.body }}</textarea></label>
+  <button>Save</button>
+</form>
+<form method="post" action="/notes/{{ note.id }}/delete">
+  {% include "form_token.html" %}
+  <button>Delete note</button>
+</form>
+<h2>Sharing</h2>
+{% if note.share_token %}
+<p><a href="/s/{{ note.share_token }}">Public link</a></p>
+{% endif %}
+<form method="post" action="/notes/{{ note.id }}/{{ 'unshare' if note.share_token else 'share' }}">
+  {% include "form_token.html" %}
+  <button>{{ "Stop sharing" if note.share_token else "Share" }}</button>
+</form>
+<h2>Files</h2>
+<ul>
+  {% for file in files %}
+  <li>
+    <a href="/files/{{ file.id }}">{{ file.name }}</a> ({{ file.size }} bytes)
+    <form method="post" action="/files/{{ file.id }}/delete">
+      {% include "form_token.html" %}
+      <button>Delete</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+<form method="post" action="/notes/{{ note.id }}/files" enctype="multipart/form-data">
+  {% include "form_token.html" %}
+  <input type="file" name="upload" required>
+  <button>Upload</button>
+</form>
+{% endblock %}
