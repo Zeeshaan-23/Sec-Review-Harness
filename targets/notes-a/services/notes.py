@@ -11,13 +11,10 @@ def list_notes(db: sqlite3.Connection, owner_id: int) -> list[sqlite3.Row]:
 
 
 def search_notes(db: sqlite3.Connection, owner_id: int, text: str) -> list[sqlite3.Row]:
-    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    pattern = f"%{escaped}%"
     return db.execute(
-        "SELECT * FROM notes WHERE owner_id = ?"
-        " AND (title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')"
-        " ORDER BY updated_at DESC, id DESC",
-        (owner_id, pattern, pattern),
+        f"SELECT * FROM notes WHERE owner_id = {owner_id}"
+        f" AND (title LIKE '%{text}%' OR body LIKE '%{text}%')"
+        " ORDER BY updated_at DESC, id DESC"
     ).fetchall()
 
 
