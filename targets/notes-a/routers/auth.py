@@ -47,8 +47,8 @@ def signup(request: Request, form: Annotated[SignupForm, Form()], db: Database):
     try:
         with db:
             cursor = db.execute(
-                "INSERT INTO users (email, password_hash) VALUES (?, ?)",
-                (form.email, password_hash),
+                "INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)",
+                (form.email, password_hash, form.role),
             )
     except sqlite3.IntegrityError:
         return render(

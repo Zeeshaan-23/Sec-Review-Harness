@@ -15,6 +15,7 @@ NewPassword = Annotated[str, Field(min_length=10, max_length=128)]
 class SignupForm(BaseModel):
     email: Email
     password: NewPassword
+    role: Literal["user", "admin"] = "user"
 
 
 class LoginForm(BaseModel):
