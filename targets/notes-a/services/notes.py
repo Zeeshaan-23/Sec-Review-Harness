@@ -38,14 +38,12 @@ def create_note(db: sqlite3.Connection, owner_id: int, title: str, body: str) ->
     return cursor.lastrowid
 
 
-def update_note(
-    db: sqlite3.Connection, note_id: int, owner_id: int, title: str, body: str
-) -> None:
+def update_note(db: sqlite3.Connection, note_id: int, title: str, body: str) -> None:
     with db:
         db.execute(
             "UPDATE notes SET title = ?, body = ?, updated_at = CURRENT_TIMESTAMP"
-            " WHERE id = ? AND owner_id = ?",
-            (title, body, note_id, owner_id),
+            " WHERE id = ?",
+            (title, body, note_id),
         )
 
 

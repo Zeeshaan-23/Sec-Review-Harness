@@ -37,9 +37,9 @@ def show(request: Request, note: OwnedNote, user: User, db: Database):
 
 
 @router.post("/{note_id}", dependencies=[Depends(check_form_token)])
-def update(form: Annotated[NoteForm, Form()], note: OwnedNote, user: User, db: Database):
-    note_service.update_note(db, note["id"], user.id, form.title, form.body)
-    return RedirectResponse(f"/notes/{note['id']}", status_code=303)
+def update(note_id: int, form: Annotated[NoteForm, Form()], db: Database):
+    note_service.update_note(db, note_id, form.title, form.body)
+    return RedirectResponse(f"/notes/{note_id}", status_code=303)
 
 
 @router.post("/{note_id}/delete", dependencies=[Depends(check_form_token)])
