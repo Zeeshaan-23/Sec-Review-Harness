@@ -1,4 +1,5 @@
 .venv/
+.venv-semgrep/
 .env
 __pycache__/
 results/traces/

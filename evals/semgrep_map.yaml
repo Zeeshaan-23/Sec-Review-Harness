@@ -1,0 +1,55 @@
+# Maps Semgrep results to the 14 classes in docs/SCORING.md.
+# Written from the general meaning of each CWE, before looking at any scan result.
+# Rule patterns are checked first, in order; then the rule's CWE numbers.
+# A result that matches nothing here is "unmapped" and counts as a false positive.
+
+rule_patterns:            # case-insensitive regex, searched in the rule id
+  - {pattern: "hardcoded|hard-coded|detected-.*(key|token|secret|password)", vuln_class: hardcoded_secret}
+  - {pattern: "cookie-session|session-cookie|cookie.*(httponly|secure|samesite|expires)", vuln_class: insecure_session_or_jwt}
+  - {pattern: "jwt.*(none|verif|expir|revo|exposed)", vuln_class: insecure_session_or_jwt}
+  - {pattern: "nosql|mongo.*inject", vuln_class: nosql_injection}
+  - {pattern: "rate-?limit", vuln_class: missing_rate_limit}
+
+cwe:
+  89: sql_injection             # SQL injection
+  564: sql_injection            # SQL injection through an ORM
+  943: nosql_injection          # Special elements in a data query
+  77: code_injection            # Command injection
+  78: code_injection            # OS command injection
+  94: code_injection            # Code injection
+  95: code_injection            # Eval injection
+  96: code_injection            # Static code injection
+  1336: code_injection          # Template engine injection
+  79: xss                       # Cross-site scripting
+  80: xss                       # Basic XSS
+  83: xss                       # Script in attributes
+  284: broken_access_control    # Improper access control
+  285: broken_access_control    # Improper authorization
+  639: broken_access_control    # User-controlled key (IDOR)
+  862: broken_access_control    # Missing authorization
+  863: broken_access_control    # Incorrect authorization
+  306: missing_auth             # Missing authentication
+  307: missing_rate_limit       # Unlimited login attempts
+  770: missing_rate_limit       # Resources without limits
+  259: hardcoded_secret         # Hardcoded password
+  321: hardcoded_secret         # Hardcoded cryptographic key
+  798: hardcoded_secret         # Hardcoded credentials
+  347: insecure_session_or_jwt  # Signature not verified
+  384: insecure_session_or_jwt  # Session fixation
+  613: insecure_session_or_jwt  # Session never expires
+  614: insecure_session_or_jwt  # Cookie without Secure
+  1004: insecure_session_or_jwt # Cookie without HttpOnly
+  1275: insecure_session_or_jwt # Cookie SameSite
+  22: path_traversal            # Path traversal
+  23: path_traversal            # Relative path traversal
+  73: path_traversal            # External control of a file path
+  918: ssrf                     # Server-side request forgery
+  601: open_redirect            # Open redirect
+  937: vulnerable_dependency    # Known vulnerable component
+  1035: vulnerable_dependency   # Known vulnerable component
+  1104: vulnerable_dependency   # Unmaintained component
+  1395: vulnerable_dependency   # Vulnerable third-party component
+  472: client_trusted_value     # Trusts a value assumed to be fixed
+  602: client_trusted_value     # Security enforced only by the client
+  807: client_trusted_value     # Trusts untrusted input in a decision
+  915: client_trusted_value     # Mass assignment

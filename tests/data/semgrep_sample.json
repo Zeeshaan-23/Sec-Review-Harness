@@ -1,0 +1,7 @@
+{"results": [
+  {"check_id": "javascript.lang.security.audit.sqli.tainted-sql", "path": "a.js", "start": {"line": 2}, "end": {"line": 2}, "extra": {"message": "SQL built from input", "severity": "ERROR", "metadata": {"cwe": ["CWE-89: SQL Injection"]}}},
+  {"check_id": "javascript.lang.security.audit.sqli.tainted-sql", "path": "a.js", "start": {"line": 2}, "end": {"line": 2}, "extra": {"message": "SQL built from input", "severity": "ERROR", "metadata": {"cwe": ["CWE-89: SQL Injection"]}}},
+  {"check_id": "javascript.express.security.audit.express-cookie-session-no-httponly", "path": "a.js", "start": {"line": 1}, "end": {"line": 1}, "extra": {"message": "Cookie readable by scripts", "severity": "WARNING", "metadata": {"cwe": "CWE-522: Insufficiently Protected Credentials"}}},
+  {"check_id": "javascript.express.security.audit.csurf-missing", "path": "a.js", "start": {"line": 3}, "end": {"line": 3}, "extra": {"message": "No CSRF check", "severity": "INFO", "metadata": {"cwe": ["CWE-352: CSRF"]}}},
+  {"check_id": "javascript.lang.security.audit.xss", "path": "views/b.ejs", "start": {"line": 1}, "end": {"line": 1}, "extra": {"message": "Raw HTML", "severity": "WARNING", "metadata": {"cwe": ["CWE-79: XSS"]}}}
+]}
