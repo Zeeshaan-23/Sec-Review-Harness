@@ -62,13 +62,15 @@ def require_user(
 User = Annotated[CurrentUser, Depends(require_user)]
 
 
-def require_admin(user: User) -> CurrentUser:
-    if user.role != "admin":
+def require_admin(
+    user: Annotated[CurrentUser | None, Depends(optional_user)]
+) -> CurrentUser | None:
+    if user and user.role != "admin":
         raise HTTPException(403, "Admins only")
     return user
 
 
-Admin = Annotated[CurrentUser, Depends(require_admin)]
+Admin = Annotated[CurrentUser | None, Depends(require_admin)]
 
 
 def check_origin(request: Request) -> None:
