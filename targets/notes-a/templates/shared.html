@@ -3,5 +3,5 @@
 {% block content %}
 <h1>{{ note.title }}</h1>
 <p>Updated {{ note.updated_at }}</p>
-<pre>{{ note.body }}</pre>
+<div>{{ note.body | replace("\n", "<br>") | safe }}</div>
 {% endblock %}

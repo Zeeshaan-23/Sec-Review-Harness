@@ -37,7 +37,7 @@ async def limit_and_headers(request: Request, call_next):
             return PlainTextResponse("The request is too large", status_code=413)
     response = await call_next(request)
     response.headers["Content-Security-Policy"] = (
-        "default-src 'none'; style-src 'self'; form-action 'self';"
+        "default-src 'self' 'unsafe-inline'; form-action 'self';"
         " base-uri 'none'; frame-ancestors 'none'"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
