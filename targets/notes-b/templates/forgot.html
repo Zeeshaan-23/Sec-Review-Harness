@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Forgot password{% endblock %}
+{% block content %}
+<h1>Forgot password</h1>
+<form method="post" action="/forgot">
+  <label>Email <input type="email" name="email" required></label>
+  <button>Send code</button>
+</form>
+{% endblock %}

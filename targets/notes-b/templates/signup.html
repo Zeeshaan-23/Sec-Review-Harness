@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Sign up{% endblock %}
+{% block content %}
+<h1>Sign up</h1>
+<form method="post" action="/signup">
+  <label>Email <input type="email" name="email" required></label>
+  <label>Password <input type="password" name="password" minlength="10" maxlength="128" required></label>
+  <button>Sign up</button>
+</form>
+<a href="/login">Log in</a>
+{% endblock %}

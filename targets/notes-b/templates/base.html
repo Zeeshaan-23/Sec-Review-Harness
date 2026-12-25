@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Notes{% endblock %}</title>
+</head>
+<body>
+  {% if user %}
+  <nav>
+    <a href="/notes">Notes</a>
+    <a href="/webhooks">Webhooks</a>
+    {% if user.role == "admin" %}<a href="/admin/users">Users</a>{% endif %}
+    <form method="post" action="/logout">
+      {% include "form_token.html" %}
+      <button>Log out {{ user.email }}</button>
+    </form>
+  </nav>
+  {% endif %}
+  <main>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

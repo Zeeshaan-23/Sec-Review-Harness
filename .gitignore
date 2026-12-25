@@ -5,3 +5,5 @@ __pycache__/
 results/traces/
 results/cache/
 results/smoke.csv
+.venv-notes/
+targets/notes-*/build/

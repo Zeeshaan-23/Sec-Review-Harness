@@ -64,6 +64,7 @@
 - Rewrote the README results and removed the invalid D09 numbers.
 - Added `scripts/compare.py`. On the whole app, V0S beats V0; V3 vs V0S is not proven because their recall ranges overlap.
 - All 118 pytest tests passing.
+- Added `targets/notes-b`, the base version of a second practice app (FastAPI notes), and `scripts/check_notes_app.py`, which exercises its main routes. No bugs planted yet.
 
 ### Found
 - V0, V1 and V2 put the target folder name in the prompt, so they can't be used on `catercart-fixed`.
