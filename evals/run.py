@@ -16,7 +16,7 @@ from typing import Any, Callable
 from agent.llm import DailyLimitError, LLMClient, PROVIDERS, get_client
 from agent.loop import AgentConfig, run_agent
 from agent.schema import Task, load_tasks
-from evals.baselines import run_raw
+from evals.baselines import run_raw, run_raw_split
 from agent.split import run_split
 from evals.score import score
 
@@ -25,6 +25,7 @@ DEFAULT_OUT_CSV = PROJECT_ROOT / "results" / "results.csv"
 
 VARIANTS: dict[str, dict[str, Any]] = {
     "V0": {"runner": "raw"},
+    "V0S": {"runner": "raw_split"},
     "V1": {"use_verifier": False},
     "V2": {"use_verifier": True},
     "V3": {"runner": "split"},
@@ -400,6 +401,8 @@ def run_eval(
                     try:
                         if variant_cfg.get("runner") == "raw":
                             result = run_raw(task, client, cfg)
+                        elif variant_cfg.get("runner") == "raw_split":
+                            result = run_raw_split(task, client, cfg)
                         elif variant_cfg.get("runner") == "split":
                             result = run_split(task, client, cfg)
                         else:

@@ -60,3 +60,9 @@
 - Decision: hide dependencies, secrets, databases and lock files. V0 and the agent see exactly the same files.
 - Why: node_modules filled the 300-file list, so the agent never saw routes/ or views/. Every earlier D09 score is invalid.
 - Lesson: a 0% score can be a harness bug. Check what the agent could see before blaming the model.
+
+## Review the app one file at a time (V3)
+- Decision: a fresh, short review for each file, then merge the findings.
+- Why: V0 found 89% of the bugs in small tasks but 19% of the same bugs with the whole app in one message.
+- Rejected: a bigger token budget (every step sends all earlier files again) and a stronger model (that wouldn't show what my harness adds).
+- Trade-off: bugs that span several files are easier to miss, and clean files give more chances for false alarms.

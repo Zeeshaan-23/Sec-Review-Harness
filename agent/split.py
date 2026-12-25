@@ -83,6 +83,81 @@ def should_review_file(rel_posix: str) -> bool:
     return ext in REVIEWABLE_EXTENSIONS
 
 
+def collect_reviewable_files(sandbox: Sandbox) -> list[tuple[str, Path]]:
+    """Return scoped files passing `should_review_file`, in sandbox order."""
+    return [
+        (rel_posix, file_path)
+        for rel_posix, file_path in _iter_scoped_files(sandbox)
+        if should_review_file(rel_posix)
+    ]
+
+
+def build_file_user_prompt(rel_posix: str, lines: list[str]) -> str:
+    """Format a single file's path and 1-indexed numbered lines as a user message."""
+    numbered = "\n".join(
+        f"{lineno}| {line}"
+        for lineno, line in enumerate(lines, start=1)
+    )
+    return f"File: `{rel_posix}`\n\n{numbered}"
+
+
+def safe_file_trace_id(rel_posix: str) -> str:
+    """Convert a repo-relative POSIX path into a safe flat trace filename stem."""
+    return rel_posix.replace("/", "__").replace("\\", "__")
+
+
+def merge_findings(existing: list[Finding], incoming: list[Finding]) -> None:
+    """Extend `existing` with findings from `incoming` that do not overlap `existing`.
+
+    Overlaps within `incoming` itself are preserved (keep first across reviews only).
+    """
+    new_to_add = [
+        finding
+        for finding in incoming
+        if not any(_same_bug_overlap(prev, finding) for prev in existing)
+    ]
+    existing.extend(new_to_add)
+
+
+def write_split_summary(
+    run_trace_dir: Path,
+    *,
+    run_id: str,
+    task_id: str,
+    stop_reason: str,
+    file_summaries: list[dict[str, Any]],
+    unreviewed_files: list[str],
+    total_steps: int,
+    total_tokens: int,
+    total_latency_s: float,
+    total_cost: float,
+    findings_count: int,
+    total_fabricated: int,
+    fabrication_rate: float,
+) -> None:
+    """Write `summary.json` for a split-file review run."""
+    summary_payload = {
+        "run_id": run_id,
+        "task": task_id,
+        "stop_reason": stop_reason,
+        "files": file_summaries,
+        "unreviewed_files": unreviewed_files,
+        "totals": {
+            "steps": total_steps,
+            "tokens": total_tokens,
+            "latency_s": total_latency_s,
+            "cost": total_cost,
+            "findings": findings_count,
+            "fabricated": total_fabricated,
+            "fabrication_rate": fabrication_rate,
+        },
+    }
+    (run_trace_dir / "summary.json").write_text(
+        json.dumps(summary_payload, indent=2),
+        encoding="utf-8",
+    )
+
+
 def run_split(
     task: Task,
     client: LLMClient,
@@ -110,11 +185,7 @@ def run_split(
     run_trace_dir = traces_dir / run_id
     run_trace_dir.mkdir(parents=True, exist_ok=True)
 
-    reviewable = [
-        (rel_posix, file_path)
-        for rel_posix, file_path in _iter_scoped_files(sandbox)
-        if should_review_file(rel_posix)
-    ]
+    reviewable = collect_reviewable_files(sandbox)
 
     merged_findings: list[Finding] = []
     file_summaries: list[dict[str, Any]] = []
@@ -135,17 +206,13 @@ def run_split(
 
         text = file_path.read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
-        numbered = "\n".join(
-            f"{lineno}| {line}"
-            for lineno, line in enumerate(lines, start=1)
-        )
         # Intentionally omit task.id so the same file produces the same cached request across tasks.
         initial_messages: list[dict[str, Any]] = [
             {"role": "system", "content": FILE_SYSTEM_PROMPT},
-            {"role": "user", "content": f"File: `{rel_posix}`\n\n{numbered}"},
+            {"role": "user", "content": build_file_user_prompt(rel_posix, lines)},
         ]
 
-        safe_trace_id = rel_posix.replace("/", "__").replace("\\", "__")
+        safe_trace_id = safe_file_trace_id(rel_posix)
         file_cfg = AgentConfig(
             max_steps=PER_FILE_MAX_STEPS,
             max_tokens_total=PER_FILE_MAX_TOKENS,
@@ -176,12 +243,7 @@ def run_split(
             all_submitted = False
 
         # Merge across reviews (keep first on overlap), never merging within the same review.
-        new_to_add = [
-            finding
-            for finding in file_res.findings
-            if not any(_same_bug_overlap(existing, finding) for existing in merged_findings)
-        ]
-        merged_findings.extend(new_to_add)
+        merge_findings(merged_findings, file_res.findings)
 
         file_summaries.append(
             {
@@ -198,25 +260,20 @@ def run_split(
     fabrication_rate = total_fabricated / total_den if total_den > 0 else 0.0
     stop_reason = "submitted" if all_submitted else "partial"
 
-    summary_payload = {
-        "run_id": run_id,
-        "task": task.id,
-        "stop_reason": stop_reason,
-        "files": file_summaries,
-        "unreviewed_files": unreviewed_files,
-        "totals": {
-            "steps": total_steps,
-            "tokens": total_tokens,
-            "latency_s": total_latency_s,
-            "cost": total_cost,
-            "findings": len(merged_findings),
-            "fabricated": total_fabricated,
-            "fabrication_rate": fabrication_rate,
-        },
-    }
-    (run_trace_dir / "summary.json").write_text(
-        json.dumps(summary_payload, indent=2),
-        encoding="utf-8",
+    write_split_summary(
+        run_trace_dir,
+        run_id=run_id,
+        task_id=task.id,
+        stop_reason=stop_reason,
+        file_summaries=file_summaries,
+        unreviewed_files=unreviewed_files,
+        total_steps=total_steps,
+        total_tokens=total_tokens,
+        total_latency_s=total_latency_s,
+        total_cost=total_cost,
+        findings_count=len(merged_findings),
+        total_fabricated=total_fabricated,
+        fabrication_rate=fabrication_rate,
     )
 
     return RunResult(
