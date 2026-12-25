@@ -73,6 +73,7 @@
 ### Found
 - V0, V1 and V2 put the target folder name in the prompt, so they can't be used on `catercart-fixed`.
 - CC1 and CC12 are three lines apart. A reviewer that reports both in one finding gets credit for one.
+- V3 stops at 150,000 tokens per run. It used about 136,000 on CaterCart's 20 files, and the notes app has 31, so V3 may stop before it reads `services/` and `templates/`. A run that did says `partial` and lists the files under `unreviewed_files` in its trace summary. Check that list before trusting a V3 score there.
 
 ### Next
 - Review the DECISIONS entries marked "(to review)".
