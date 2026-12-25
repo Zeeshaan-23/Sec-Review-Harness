@@ -161,7 +161,7 @@ Each row is from development runs on a single task (D01):
 
 ## Tech stack
 
-- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (112 passing tests), **Streamlit** (dashboard, planned).
+- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (118 passing tests), **Streamlit** (dashboard, planned).
 - **LLMs:** Gemini + Groq `gpt-oss-120b` behind a unified, cached, retrying client.
 - **Target app under review:** Node/Express + SQLite + EJS.
 - **Baseline tool:** Semgrep Community Edition, in its own virtual environment.
@@ -187,6 +187,7 @@ evals/
   semgrep_map.yaml     # Semgrep rules/CWEs -> the 14 classes
 scripts/
   run_one.py     # run a single task against one model
+  compare.py     # compare two variants from saved results
 tasks/
   dev/           # dev tasks (YAML): D01-D08 small, D09 whole app, D10 clean app
 targets/
@@ -243,6 +244,9 @@ python -m evals.run --split dev --models gemini-lite --trials 3 --variant V0S --
 python -m venv .venv-semgrep
 .\.venv-semgrep\Scripts\python.exe -m pip install semgrep
 python -m evals.semgrep_baseline --out results/my_semgrep.csv
+
+# 8. Compare two variants from saved results (no model calls)
+python scripts/compare.py --csv results/v0_repaired.csv results/v0s.csv --model gemini-3.5-flash-lite --a V0 --b V0S --tasks D09
 ```
 
 ---

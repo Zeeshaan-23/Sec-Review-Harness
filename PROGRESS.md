@@ -62,7 +62,8 @@
 - Ran V0S on a second model, Groq gpt-oss-120b: 8, 8, 9 of 12 bugs.
 - Added the Semgrep baseline: 3 of 12 bugs, 3 false positives.
 - Rewrote the README results and removed the invalid D09 numbers.
-- All 112 pytest tests passing.
+- Added `scripts/compare.py`. On the whole app, V0S beats V0; V3 vs V0S is not proven because their recall ranges overlap.
+- All 118 pytest tests passing.
 
 ### Found
 - V0, V1 and V2 put the target folder name in the prompt, so they can't be used on `catercart-fixed`.
