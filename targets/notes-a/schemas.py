@@ -39,7 +39,7 @@ class NoteForm(BaseModel):
 
 
 class ExportForm(BaseModel):
-    format: Literal["json", "txt"] = "json"
+    format: str = Field(default="json", max_length=40)
 
 
 class WebhookForm(BaseModel):

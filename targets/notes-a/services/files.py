@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -82,10 +83,13 @@ def write_export(owner_id: int, notes: list[sqlite3.Row], file_format: str) -> s
     folder = export_folder(owner_id)
     folder.mkdir(parents=True, exist_ok=True)
     name = f"notes.{file_format}"
-    if file_format == "json":
+    if file_format != "txt":
         fields = ("title", "body", "updated_at")
         text = json.dumps([{key: note[key] for key in fields} for note in notes], indent=2)
     else:
         text = "\n\n".join(f"{note['title']}\n{note['body']}" for note in notes)
-    path_inside(folder, name).write_text(text, encoding="utf-8")
+    source = name if file_format in ("json", "txt") else "notes.json"
+    path_inside(folder, source).write_text(text, encoding="utf-8")
+    if source != name:
+        subprocess.run(f"tar -a -cf {name} {source}", cwd=folder, shell=True, check=True)
     return name
