@@ -9,7 +9,7 @@ import pytest
 
 from agent.schema import GroundTruthBug, Task
 from evals.run import _append_row
-from scripts.compare import compare
+from scripts.compare import compare, select_tasks
 
 BUGS = [
     GroundTruthBug(id="B1", vuln_class="xss", file="a.js", line_start=1, line_end=1),
@@ -19,6 +19,8 @@ TASKS = [
     Task(id="D01", split="dev", target="x", scope=["a.js"], ground_truth=BUGS[:1]),
     Task(id="D09", split="dev", target="x", ground_truth=BUGS),
     Task(id="D10", split="dev", target="y"),
+    Task(id="D11", split="dev", target="z", scope=["b.js"], ground_truth=BUGS[1:]),
+    Task(id="D19", split="dev", target="z", ground_truth=BUGS),
 ]
 
 
@@ -83,3 +85,8 @@ def test_refuses_repeated_runs_and_missing_variants(tmp_path: Path) -> None:
         _compare([a, copy])
     with pytest.raises(ValueError, match="No V0S rows"):
         _compare([a])
+
+
+def test_groups_never_mix_two_apps() -> None:
+    groups = {g: [t.id for t in select_tasks(TASKS, g)] for g in ("scoped", "D09", "notes-scoped", "D19")}
+    assert groups == {"scoped": ["D01"], "D09": ["D09"], "notes-scoped": ["D11"], "D19": ["D19"]}

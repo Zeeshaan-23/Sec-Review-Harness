@@ -1,0 +1,11 @@
+id: D12
+split: dev
+target: targets/notes-a
+scope:
+  - routers/webhooks.py
+ground_truth:
+  - id: NV3
+    vuln_class: ssrf
+    file: routers/webhooks.py
+    line_start: 21
+    line_end: 36

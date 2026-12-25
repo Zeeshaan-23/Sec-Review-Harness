@@ -31,12 +31,23 @@ MIN_TRIALS = 3
 # These runs never showed routes/ and views/ to the agent (see DECISIONS.md).
 INVALID_FILE = "d09_final_answer.csv"
 INVALID_D09_FILE = "results.csv"
+# Group name -> (id of that app's whole-app task, whether to use the app's scoped tasks).
+GROUPS = {
+    "scoped": ("D09", True),
+    "D09": ("D09", False),
+    "notes-scoped": ("D19", True),
+    "D19": ("D19", False),
+}
 
 
 def select_tasks(tasks: list[Task], group: str) -> list[Task]:
-    """Return the tasks with planted bugs that belong to the scoped or whole-app group."""
-    with_bugs = [t for t in tasks if not is_clean_task(t)]
-    return [t for t in with_bugs if bool(t.scope) == (group == "scoped")]
+    """Return one app's scoped tasks or its whole-app task, so two apps are never pooled."""
+    whole_id, scoped = GROUPS[group]
+    target = next((t.target for t in tasks if t.id == whole_id), None)
+    return [
+        t for t in tasks
+        if t.target == target and not is_clean_task(t) and bool(t.scope) == scoped
+    ]
 
 
 def load_rows(paths: list[Path], model: str, variants: list[str], tasks: list[Task]) -> list[dict[str, str]]:
@@ -137,7 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", required=True, help="Model id as written in the CSV.")
     parser.add_argument("--a", required=True, help="First variant, e.g. V0.")
     parser.add_argument("--b", required=True, help="Second variant, e.g. V0S.")
-    parser.add_argument("--tasks", choices=("scoped", "D09"), required=True, help="scoped = D01-D08, D09 = whole app.")
+    parser.add_argument("--tasks", choices=tuple(GROUPS), required=True,
+                        help="CaterCart: scoped = D01-D08, D09 = whole app. Notes: notes-scoped = D11-D18, D19 = whole app.")
     args = parser.parse_args(argv)
     try:
         tasks = load_tasks(PROJECT_ROOT / "tasks" / "dev")

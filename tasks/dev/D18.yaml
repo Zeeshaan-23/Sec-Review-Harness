@@ -1,0 +1,11 @@
+id: D18
+split: dev
+target: targets/notes-a
+scope:
+  - requirements.txt
+ground_truth:
+  - id: NV11
+    vuln_class: vulnerable_dependency
+    file: requirements.txt
+    line_start: 5
+    line_end: 5

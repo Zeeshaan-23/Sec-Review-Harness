@@ -35,6 +35,9 @@ VARIANTS: dict[str, dict[str, Any]] = {
 # like "catercart-fixed" tells the model the answer, so run_eval skips that combination.
 VARIANTS_NAMING_TARGET = frozenset({"V0", "V1", "V2"})
 
+# Clean targets whose folder name gives nothing away. Any other clean target is skipped.
+NEUTRAL_CLEAN_TARGETS = frozenset({"targets/notes-b"})
+
 CSV_COLUMNS: list[str] = [
     "run_id",
     "timestamp",
@@ -261,16 +264,25 @@ def is_clean_task(task: Task) -> bool:
     return not task.ground_truth
 
 
+def _group_by_target(tasks: list[Task]) -> list[tuple[str, list[Task]]]:
+    """Group tasks by target folder name, so results from different apps are never pooled."""
+    groups: dict[str, list[Task]] = {}
+    for task in tasks:
+        groups.setdefault(Path(task.target).name, []).append(task)
+    return list(groups.items())
+
+
 def _format_clean_table(
     rows: list[dict[str, str]],
     clean_tasks: list[Task],
     *,
+    target_name: str,
     expected_trials: list[int] | None = None,
 ) -> str:
     """Format the clean-task table: false positives per run, with no recall or precision."""
     task_names = ", ".join(t.id for t in clean_tasks)
     lines = [
-        f"\n=== Clean tasks ({task_names}) ===",
+        f"\n=== Clean tasks ({task_names}) on {target_name} ===",
         f"{'Model':<26} {'Var':<4} {'Trials':<12} {'FP per run (min-max)':<24} {'Fab':<7} {'Steps':<6} {'Tokens':<8} {'Lat(s)':<7}",
         "-" * 100,
     ]
@@ -305,24 +317,23 @@ def format_summary_table(
     *,
     expected_trials: list[int] | None = None,
 ) -> str:
-    """Format separate summary tables for scoped, whole-app and clean tasks."""
+    """Format separate summary tables per target app for scoped, whole-app and clean tasks."""
     clean_tasks = [t for t in tasks if is_clean_task(t)]
     scoped_tasks = [t for t in tasks if t.scope and not is_clean_task(t)]
     whole_app_tasks = [t for t in tasks if not t.scope and not is_clean_task(t)]
 
     sections: list[str] = []
-    for label, group in (
-        ("Scoped tasks", scoped_tasks),
-        ("Whole-app tasks", whole_app_tasks),
-    ):
-        if not group:
-            continue
+    for label, target_name, group in [
+        (label, target_name, group)
+        for label, kind in (("Scoped tasks", scoped_tasks), ("Whole-app tasks", whole_app_tasks))
+        for target_name, group in _group_by_target(kind)
+    ]:
         stats_list = compute_summary_stats(
             rows, group, group_name=label, expected_trials=expected_trials
         )
         task_names = ", ".join(t.id for t in group)
         lines = [
-            f"\n=== {label} ({task_names}) ===",
+            f"\n=== {label} ({task_names}) on {target_name} ===",
             f"{'Model':<26} {'Var':<4} {'Trials':<12} {'Recall (min-max)':<21} {'Prec (min-max)':<21} {'Fab':<7} {'Steps':<6} {'Tokens':<8} {'Lat(s)':<7}",
             "-" * 120,
         ]
@@ -349,8 +360,12 @@ def format_summary_table(
                 lines.append(f"  incomplete trials excluded from averages: {inc_str}")
         sections.append("\n".join(lines))
 
-    if clean_tasks:
-        sections.append(_format_clean_table(rows, clean_tasks, expected_trials=expected_trials))
+    for target_name, group in _group_by_target(clean_tasks):
+        sections.append(
+            _format_clean_table(
+                rows, group, target_name=target_name, expected_trials=expected_trials
+            )
+        )
 
     return "\n".join(sections)
 
@@ -388,12 +403,15 @@ def run_eval(
         selected_tasks = all_tasks
 
     if variant in VARIANTS_NAMING_TARGET:
-        for task in [t for t in selected_tasks if is_clean_task(t)]:
+        revealing = [
+            t for t in selected_tasks if is_clean_task(t) and t.target not in NEUTRAL_CLEAN_TARGETS
+        ]
+        for task in revealing:
             print(
                 f"[skip] {task.id}: {variant} puts the target folder name in its prompt, "
                 "which could reveal that this app is clean."
             )
-        selected_tasks = [t for t in selected_tasks if not is_clean_task(t)]
+        selected_tasks = [t for t in selected_tasks if t not in revealing]
 
     current_commit = get_git_commit(repo_root)
     existing_rows = _load_existing_rows(out_csv)

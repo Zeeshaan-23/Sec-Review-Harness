@@ -6,4 +6,5 @@ results/traces/
 results/cache/
 results/smoke.csv
 .venv-notes/
+.venv-notes-a/
 targets/notes-*/build/

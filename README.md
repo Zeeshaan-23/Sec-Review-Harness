@@ -161,7 +161,7 @@ Each row is from development runs on a single task (D01):
 
 ## Tech stack
 
-- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (118 passing tests), **Streamlit** (dashboard, planned).
+- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (139 passing tests), **Streamlit** (dashboard, planned).
 - **LLMs:** Gemini + Groq `gpt-oss-120b` behind a unified, cached, retrying client.
 - **Target app under review:** Node/Express + SQLite + EJS.
 - **Baseline tool:** Semgrep Community Edition, in its own virtual environment.
@@ -188,11 +188,16 @@ evals/
 scripts/
   run_one.py     # run a single task against one model
   compare.py     # compare two variants from saved results
+  check_notes_app.py   # exercises the clean notes app
+  check_notes_bugs.py  # proves the 12 planted bugs on 127.0.0.1
 tasks/
-  dev/           # dev tasks (YAML): D01-D08 small, D09 whole app, D10 clean app
+  dev/           # dev tasks (YAML): D01-D08 small, D09 whole app, D10 clean app (CaterCart);
+                 # D11-D18 small, D19 whole app, D20 clean app (notes)
 targets/
   catercart/         # deliberately-vulnerable practice app (12 bugs)
   catercart-fixed/   # clean copy, used only for the false alarm test (D10)
+  notes-a/           # second practice app, FastAPI, 12 planted bugs (no results yet)
+  notes-b/           # the same app without the planted bugs (D20)
 data/
   known_vulns.json   # known-vulnerable package versions
 dashboard/
@@ -200,6 +205,7 @@ dashboard/
 docs/
   SCORING.md             # vuln classes, finding schema, match rule, metrics
   catercart_ground_truth.md
+  notes_ground_truth.md
 results/
   v0_repaired.csv, v3.csv, v0s.csv   # results per variant, one row per run
   results.csv    # first batch: V2 on D01-D08 (its D09 rows are invalid)

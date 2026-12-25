@@ -103,3 +103,13 @@
 - Keeping it fair: I mapped rules to my 14 classes by their general CWE meaning, and committed the map before the first scan.
 - Rejected: installing it in the project's venv, where its packages could clash with mine. It has its own `.venv-semgrep`.
 - Trade-off: a result that fits none of my classes counts as a false positive, even if the advice is reasonable. I report how many there were.
+
+## Build a second practice app (notes)
+- Decision: test the reviewers on a second app in another language: FastAPI and SQLite, with 12 planted bugs in `notes-a` and none in `notes-b`. I chose to have the bugs planted for me.
+- Why: V0S won on one Node app. That could be luck, or something about that app.
+- Neutral names (to review): `notes-a` and `notes-b` don't say which one is clean, so V0, V1 and V2 can run on the clean copy too. `catercart-fixed` is still skipped.
+- Bugs that need two files (to review): NV2, NV4, NV6, NV9 and NV12 can only be confirmed by reading a second file. CaterCart may not have tested that enough, and it is where a reviewer that sees one file at a time should struggle.
+- No tuning first (to review): V0, V0S and V3 run on the new app with the same prompts and settings as before. Changing them after seeing the bugs would make the result look better than it is.
+- Separate results (to review): CaterCart and notes never share a table. Pooling them could hide a reviewer that is good on one app and bad on the other.
+- Rejected (to review): bugs written in the comments or in names like `unsafe_search`. That tests reading, not reviewing.
+- Trade-off: it is still an app made for this project, so it is weaker proof than outside code. The scorer accepts one location per bug, so a two-file bug reported in the other file gets no credit.

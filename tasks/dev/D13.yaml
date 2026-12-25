@@ -1,0 +1,19 @@
+id: D13
+split: dev
+target: targets/notes-a
+scope:
+  - routers/export.py
+  - routers/files.py
+  - services/files.py
+  - schemas.py
+ground_truth:
+  - id: NV4
+    vuln_class: code_injection
+    file: services/files.py
+    line_start: 94
+    line_end: 94
+  - id: NV5
+    vuln_class: path_traversal
+    file: routers/export.py
+    line_start: 25
+    line_end: 28

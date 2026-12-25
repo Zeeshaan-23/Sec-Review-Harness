@@ -1,0 +1,12 @@
+id: D16
+split: dev
+target: targets/notes-a
+scope:
+  - routers/admin.py
+  - core/deps.py
+ground_truth:
+  - id: NV9
+    vuln_class: missing_auth
+    file: core/deps.py
+    line_start: 65
+    line_end: 70

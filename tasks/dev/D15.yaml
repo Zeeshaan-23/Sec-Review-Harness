@@ -1,0 +1,17 @@
+id: D15
+split: dev
+target: targets/notes-a
+scope:
+  - routers/auth.py
+  - schemas.py
+ground_truth:
+  - id: NV8
+    vuln_class: missing_rate_limit
+    file: routers/auth.py
+    line_start: 139
+    line_end: 142
+  - id: NV12
+    vuln_class: client_trusted_value
+    file: routers/auth.py
+    line_start: 49
+    line_end: 52

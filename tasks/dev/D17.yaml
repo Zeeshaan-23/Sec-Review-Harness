@@ -1,0 +1,12 @@
+id: D17
+split: dev
+target: targets/notes-a
+scope:
+  - routers/share.py
+  - templates/
+ground_truth:
+  - id: NV10
+    vuln_class: xss
+    file: templates/shared.html
+    line_start: 6
+    line_end: 6

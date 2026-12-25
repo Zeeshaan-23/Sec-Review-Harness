@@ -64,7 +64,11 @@
 - Rewrote the README results and removed the invalid D09 numbers.
 - Added `scripts/compare.py`. On the whole app, V0S beats V0; V3 vs V0S is not proven because their recall ranges overlap.
 - All 118 pytest tests passing.
-- Added `targets/notes-b`, the base version of a second practice app (FastAPI notes), and `scripts/check_notes_app.py`, which exercises its main routes. No bugs planted yet.
+- Added `targets/notes-b`, the base version of a second practice app (FastAPI notes), and `scripts/check_notes_app.py`, which exercises its main routes.
+- Added `targets/notes-a`: the notes app with 12 planted bugs (NV1-NV12), one commit each. `scripts/check_notes_bugs.py` shows that each one works there and is refused on `notes-b`.
+- Added tasks D11-D18 (small), D19 (whole app) and D20 (clean app), and the answer key in `docs/notes_ground_truth.md`. A test checks every line range against the code.
+- The runner allows V0, V1 and V2 on `notes-b`, and prints a separate table for each app. `scripts/compare.py` has `notes-scoped` and `D19` groups.
+- All 139 pytest tests passing. No model has run on the notes app yet.
 
 ### Found
 - V0, V1 and V2 put the target folder name in the prompt, so they can't be used on `catercart-fixed`.
@@ -72,5 +76,6 @@
 
 ### Next
 - Review the DECISIONS entries marked "(to review)".
-- Build a second practice app and check whether splitting by file still wins.
+- Study the 12 bugs in `docs/notes_ground_truth.md`.
+- Run V0, V0S and V3 on D19 and D20, unchanged, and check whether splitting by file still wins.
 - Run V0 and V3 on Groq, to see whether splitting and the verifier help that model.

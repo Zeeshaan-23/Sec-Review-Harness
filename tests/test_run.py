@@ -432,3 +432,63 @@ def test_variants_naming_target_are_skipped_on_clean_tasks(tmp_path: Path, capsy
     )
     assert rows == [] and failed == []
     assert "folder name" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("variant", ["V0", "V1", "V2"])
+def test_neutral_clean_target_is_run_but_revealing_one_is_skipped(
+    tmp_path: Path, capsys, variant: str
+) -> None:
+    for task_id, name in (("C1", "catercart-fixed"), ("C2", "notes-b")):
+        target = tmp_path / "targets" / name
+        target.mkdir(parents=True)
+        (target / "a.py").write_text("x = 1\n", encoding="utf-8")
+        tasks_dev = tmp_path / "tasks" / "dev"
+        tasks_dev.mkdir(parents=True, exist_ok=True)
+        (tasks_dev / f"{task_id}.yaml").write_text(
+            f"id: {task_id}\nsplit: dev\ntarget: targets/{name}\nscope: []\nground_truth: []\n",
+            encoding="utf-8",
+        )
+
+    def factory(provider: str, trial: int) -> LLMClient:
+        reply = LLMResponse(text="[]") if variant == "V0" else _submit_resp([])
+        return _ScriptedClient(
+            provider=provider, model=PROVIDERS[provider]["model"], trial=trial, responses=[reply]
+        )
+
+    rows, failed = run_eval(
+        split="dev",
+        models=["gemini-lite"],
+        trials=1,
+        variant=variant,
+        out_csv=tmp_path / "clean.csv",
+        repo_root=tmp_path,
+        client_factory=factory,
+        traces_dir=tmp_path / "traces",
+    )
+    assert failed == []
+    assert [(r["task"], r["fp"]) for r in rows] == [("C2", "0")]
+    out = capsys.readouterr().out
+    assert "[skip] C1" in out
+    assert "Clean tasks (C2) on notes-b" in out
+
+
+def test_summary_never_pools_two_apps() -> None:
+    bug = GroundTruthBug(id="B1", vuln_class="xss", file="a.js", line_start=1, line_end=1)
+    tasks = [
+        Task(id=f"{kind}{n}", split="dev", target=f"targets/app{n}", scope=scope, ground_truth=truth)
+        for kind, scope, truth in (("S", ["a.js"], [bug]), ("W", [], [bug]), ("C", [], []))
+        for n in (1, 2)
+    ]
+    base = {"model": "m", "variant": "V3", "trial": "1", "steps": "1", "tokens": "10",
+            "latency_s": "1.0", "fabrication_rate": "0.0"}
+    # App 1 finds everything and app 2 finds nothing, so a pooled table would show 0.500.
+    rows = [
+        {**base, "task": t.id, "tp": str(int(bool(t.ground_truth) and t.id.endswith("1"))), "fp": "0",
+         "misses": str(int(bool(t.ground_truth) and t.id.endswith("2")))}
+        for t in tasks
+    ]
+    table = format_summary_table(rows, tasks, expected_trials=[1])
+    for label, kind in (("Scoped tasks", "S"), ("Whole-app tasks", "W"), ("Clean tasks", "C")):
+        for n in (1, 2):
+            assert f"=== {label} ({kind}{n}) on app{n} ===" in table
+    assert "0.500" not in table

@@ -1,0 +1,17 @@
+id: D11
+split: dev
+target: targets/notes-a
+scope:
+  - routers/notes.py
+  - services/notes.py
+ground_truth:
+  - id: NV1
+    vuln_class: sql_injection
+    file: services/notes.py
+    line_start: 14
+    line_end: 18
+  - id: NV2
+    vuln_class: broken_access_control
+    file: routers/notes.py
+    line_start: 39
+    line_end: 42

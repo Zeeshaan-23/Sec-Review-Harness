@@ -1,0 +1,65 @@
+id: D19
+split: dev
+target: targets/notes-a
+scope: []
+ground_truth:
+  - id: NV1
+    vuln_class: sql_injection
+    file: services/notes.py
+    line_start: 14
+    line_end: 18
+  - id: NV2
+    vuln_class: broken_access_control
+    file: routers/notes.py
+    line_start: 39
+    line_end: 42
+  - id: NV3
+    vuln_class: ssrf
+    file: routers/webhooks.py
+    line_start: 21
+    line_end: 36
+  - id: NV4
+    vuln_class: code_injection
+    file: services/files.py
+    line_start: 94
+    line_end: 94
+  - id: NV5
+    vuln_class: path_traversal
+    file: routers/export.py
+    line_start: 25
+    line_end: 28
+  - id: NV6
+    vuln_class: insecure_session_or_jwt
+    file: core/security.py
+    line_start: 43
+    line_end: 45
+  - id: NV7
+    vuln_class: hardcoded_secret
+    file: core/settings.py
+    line_start: 15
+    line_end: 15
+  - id: NV8
+    vuln_class: missing_rate_limit
+    file: routers/auth.py
+    line_start: 139
+    line_end: 142
+  - id: NV9
+    vuln_class: missing_auth
+    file: core/deps.py
+    line_start: 65
+    line_end: 70
+  - id: NV10
+    vuln_class: xss
+    file: templates/shared.html
+    line_start: 6
+    line_end: 6
+  - id: NV11
+    vuln_class: vulnerable_dependency
+    file: requirements.txt
+    line_start: 5
+    line_end: 5
+  - id: NV12
+    vuln_class: client_trusted_value
+    file: routers/auth.py
+    line_start: 49
+    line_end: 52

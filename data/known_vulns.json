@@ -24,6 +24,20 @@
           "summary": "Arbitrary code execution via yaml.load with FullLoader in PyYAML < 5.4."
         }
       ]
+    },
+    "python-multipart": {
+      "0.0.6": [
+        {
+          "cve": "CVE-2024-24762",
+          "severity": "high",
+          "summary": "Denial of service in python-multipart < 0.0.7: a crafted Content-Type header makes the options regex very slow."
+        },
+        {
+          "cve": "CVE-2024-53981",
+          "severity": "high",
+          "summary": "Denial of service in python-multipart < 0.0.18: data around the boundary is skipped one byte at a time, with a log event for each."
+        }
+      ]
     }
   }
 }

@@ -1,0 +1,6 @@
+# Clean app: no planted bugs, so every finding counts as a false positive.
+id: D20
+split: dev
+target: targets/notes-b
+scope: []
+ground_truth: []
