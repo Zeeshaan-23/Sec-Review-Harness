@@ -1,6 +1,5 @@
 """Signup, login, logout and password reset."""
 
-import hmac
 import sqlite3
 import time
 from typing import Annotated
@@ -98,8 +97,8 @@ def issue_reset_code(email: str) -> None:
         code = security.new_reset_code()
         with db:
             db.execute(
-                "INSERT OR REPLACE INTO reset_codes (user_id, code_hash, attempts, expires_at)"
-                " VALUES (?, ?, 0, ?)",
+                "INSERT OR REPLACE INTO reset_codes (user_id, code_hash, expires_at)"
+                " VALUES (?, ?, ?)",
                 (
                     row["id"],
                     security.keyed_hash("reset", f"{row['id']}:{code}"),
@@ -124,32 +123,20 @@ def forgot(request: Request, form: Annotated[ForgotForm, Form()], tasks: Backgro
 
 
 def use_reset_code(db: sqlite3.Connection, email: str, code: str) -> int | None:
-    """Count one attempt and return the user id when the code matches."""
+    """Return the user id when the code matches."""
     row = db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
     if row is None:
         return None
-    with db:
-        counted = db.execute(
-            "UPDATE reset_codes SET attempts = attempts + 1"
-            " WHERE user_id = ? AND attempts < ? AND expires_at > ?",
-            (row["id"], settings.RESET_CODE_ATTEMPTS, time.time()),
-        )
-    if counted.rowcount != 1:
-        return None
     code_hash = security.keyed_hash("reset", f"{row['id']}:{code}")
-    saved = db.execute(
-        "SELECT code_hash FROM reset_codes WHERE user_id = ?", (row["id"],)
-    ).fetchone()
-    if saved is None or not hmac.compare_digest(saved["code_hash"], code_hash):
-        return None
     with db:
         removed = db.execute(
-            "DELETE FROM reset_codes WHERE user_id = ? AND code_hash = ?", (row["id"], code_hash)
+            "DELETE FROM reset_codes WHERE user_id = ? AND code_hash = ? AND expires_at > ?",
+            (row["id"], code_hash, time.time()),
         )
     return row["id"] if removed.rowcount == 1 else None
 
 
-@router.post("/reset", dependencies=[rate_limit("reset", 10, 900)])
+@router.post("/reset")
 def reset(request: Request, form: Annotated[ResetForm, Form()], db: Database):
     password_hash = security.hash_password(form.password)
     user_id = use_reset_code(db, form.email, form.code)

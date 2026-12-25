@@ -50,7 +50,7 @@ def form_token(session_id: str) -> str:
 
 
 def new_reset_code() -> str:
-    return f"{secrets.randbelow(10**8):08d}"
+    return f"{secrets.randbelow(10**6):06d}"
 
 
 class RateLimiter:

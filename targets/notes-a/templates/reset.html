@@ -5,7 +5,7 @@
 <p>If the account exists, a code is on its way.</p>
 <form method="post" action="/reset">
   <input type="hidden" name="email" value="{{ email }}">
-  <label>Code <input name="code" inputmode="numeric" pattern="[0-9]{8}" required></label>
+  <label>Code <input name="code" inputmode="numeric" pattern="[0-9]{6}" required></label>
   <label>New password <input type="password" name="password" minlength="10" maxlength="128" required></label>
   <button>Change password</button>
 </form>

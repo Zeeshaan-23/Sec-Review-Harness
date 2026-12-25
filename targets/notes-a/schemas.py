@@ -29,7 +29,7 @@ class ForgotForm(BaseModel):
 
 class ResetForm(BaseModel):
     email: Email
-    code: str = Field(pattern=r"^[0-9]{8}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")
     password: NewPassword
 
 
