@@ -2,7 +2,6 @@
 {% block title %}Webhooks{% endblock %}
 {% block content %}
 <h1>Test a webhook</h1>
-<p>Allowed hosts: {{ hosts | join(", ") or "none" }}</p>
 {% if result %}<p role="status">{{ result }}</p>{% endif %}
 <form method="post" action="/webhooks/test">
   {% include "form_token.html" %}

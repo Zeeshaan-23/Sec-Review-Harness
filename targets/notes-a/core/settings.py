@@ -34,12 +34,6 @@ MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", str(2 * 1024 * 1024)))
 MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 256 * 1024
 MAX_FILES_PER_NOTE = 20
 
-WEBHOOK_HOSTS = {
-    host.strip().lower()
-    for host in os.environ.get("WEBHOOK_HOSTS", "").split(",")
-    if host.strip()
-}
-
 
 def create_folders() -> None:
     for folder in (UPLOAD_DIR, EXPORT_DIR, OUTBOX_DIR):
