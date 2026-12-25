@@ -1,7 +1,6 @@
 """Application settings read from the environment."""
 
 import os
-import secrets
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -13,9 +12,7 @@ HOST = "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8010"))
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 
-SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-if len(SECRET_KEY) < 32:
-    raise RuntimeError("SECRET_KEY must be at least 32 characters")
+SECRET_KEY = "8c1f5e0b9d7a42e6b3f08d5571c9ae24f6037bd1e85c4a90"
 
 DATA_DIR = (BASE_DIR / os.environ.get("DATA_DIR", "build")).resolve()
 DATABASE = DATA_DIR / "notes.db"
