@@ -66,3 +66,38 @@
 - Why: V0 found 89% of the bugs in small tasks but 19% of the same bugs with the whole app in one message.
 - Rejected: a bigger token budget (every step sends all earlier files again) and a stronger model (that wouldn't show what my harness adds).
 - Trade-off: bugs that span several files are easier to miss, and clean files give more chances for false alarms.
+
+## Test the split on its own (V0S)
+- Decision: add a control that sends each file in one plain call, with no tools and no verifier, then merges the findings.
+- Why: V3 changed several things at once: small context, tools and the verifier. I couldn't tell which one helped.
+- Result (whole app, 12 bugs, 3 trials): V0S found 11, 10, 11 with 31,433 tokens per run. V3 found 9, 9, 12 with 136,350. V0, with everything in one message, found 3, 4, 2.
+- What it means: splitting by file gives the gain. On this app, tools and the verifier have not shown a benefit yet.
+- Rejected: reporting V3's gain as proof that the agent works.
+- Trade-off: V0S sees one file at a time, so a bug that needs two files to understand can be missed. This app may not test that enough.
+
+## Fix broken JSON instead of losing the whole reply (to review)
+- Decision: if a reply isn't valid JSON, double the invalid backslashes inside strings and parse it once more.
+- Why: code quotes contain backslashes that JSON doesn't allow. One bad character threw away every finding in the reply.
+- Result: the same saved V0 answers went from 10, 10, 12 to 11, 11, 12 bugs on D01-D08, and D09 trial 3 went from 0 to 2. The V3 entry quotes 89% and 19% from before this repair; after it they are 94% and 25%.
+- Rejected: scoring those replies as zero. That measures the formatting, not the review.
+- Trade-off: only this one mistake is repaired. Any other broken JSON still counts as `bad_json`.
+
+## Test on an app with no planted bugs (D10) (to review)
+- Decision: D10 reviews the clean CaterCart copy. Every finding is a false positive, and the result gets its own table: false positives per run.
+- Why: every other task has a bug in it, so a reviewer that always shouts "bug" would look good.
+- Rejected: mixing D10 into recall or precision. Recall has no meaning when there is nothing to find.
+- Trade-off: "clean" means I planted nothing. A finding could still be a real weakness, so I read each one before calling it a false alarm.
+
+## Don't let the folder name give away the answer (to review)
+- Decision: the runner skips V0, V1 and V2 on clean tasks.
+- Why: their prompt contains the target folder, and `catercart-fixed` tells the model the app is clean. V3 and V0S only send file paths inside the app.
+- Rejected: changing those prompts. That would make every saved V0 and V2 result out of date.
+- Trade-off: there is no false alarm number for V0 or V2 until the clean app has a neutral folder name.
+
+## Compare against a normal scanner (Semgrep) (to review)
+- Decision: run Semgrep on the same files, turn its results into the same finding format, and score them with the same scorer.
+- Why: if a free scanner finds the same bugs, the LLM isn't adding much.
+- Result: Semgrep found 3 of the 12 bugs (the unsafe JWT decode, the XSS and the path traversal) with 3 false positives. On the clean app it raised the same 3 false positives. One of the 3 is a CSRF reminder that fits none of my classes.
+- Keeping it fair: I mapped rules to my 14 classes by their general CWE meaning, and committed the map before the first scan.
+- Rejected: installing it in the project's venv, where its packages could clash with mine. It has its own `.venv-semgrep`.
+- Trade-off: a result that fits none of my classes counts as a false positive, even if the advice is reasonable. I report how many there were.
