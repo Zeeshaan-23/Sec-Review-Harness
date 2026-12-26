@@ -484,10 +484,11 @@ def _run_v4(
     *,
     second_pass: bool,
     use_checker: bool = False,
+    second_opinion: bool = False,
     snapshot_path: Path | None = None,
     http_client: httpx.Client | None = None,
 ) -> RunResult:
-    """Shared runner for V4A (single pass + OSV), V4B (two passes + OSV), and V4C (+ checker)."""
+    """Shared runner for V4A (single pass + OSV), V4B (two passes + OSV), V4C (+ checker), V4D (+ second opinion)."""
     cfg = config or AgentConfig()
     repo_root = (
         Path(cfg.repo_root).resolve()
@@ -584,6 +585,7 @@ def _run_v4(
             client,
             temperature=cfg.temperature,
             trace_dir=pass1_res.trace_path / "checks",
+            second_opinion=second_opinion,
         )
         kept_model_findings = check_res.kept_findings
         total_steps += check_res.steps
@@ -710,6 +712,27 @@ def run_v4c(
         config,
         second_pass=True,
         use_checker=True,
+        snapshot_path=snapshot_path,
+        http_client=http_client,
+    )
+
+
+def run_v4d(
+    task: Task,
+    client: LLMClient,
+    config: AgentConfig | None = None,
+    *,
+    snapshot_path: Path | None = None,
+    http_client: httpx.Client | None = None,
+) -> RunResult:
+    """Run variant V4D: V4C, but a finding is dropped only if a second opinion agrees."""
+    return _run_v4(
+        task,
+        client,
+        config,
+        second_pass=True,
+        use_checker=True,
+        second_opinion=True,
         snapshot_path=snapshot_path,
         http_client=http_client,
     )

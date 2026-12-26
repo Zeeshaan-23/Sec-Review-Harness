@@ -11,10 +11,10 @@ import httpx
 import pytest
 
 from agent.check import CHECKER_MAX_TOKENS_TOTAL, check_finding
-from agent.deps import OSV_QUERY_URL, run_v4b, run_v4c
+from agent.deps import OSV_QUERY_URL, run_v4b, run_v4c, run_v4d
 from agent.llm import DailyLimitError, LLMClient, LLMResponse, PROVIDERS
 from agent.loop import AgentConfig, RunResult
-from agent.prompts import CHECKER_SYSTEM_PROMPT
+from agent.prompts import CHECKER_SYSTEM_PROMPT, SECOND_OPINION_SYSTEM_PROMPT
 from agent.schema import Finding, Severity, Task, VulnClass
 from agent.tools import Sandbox
 import evals.run as eval_run
@@ -540,3 +540,132 @@ def test_run_py_routes_v4c_and_does_not_name_target(tmp_path: Path, monkeypatch)
         traces_dir=tmp_path / "traces",
     )
     assert called == ["v4c"]
+
+
+def _opinion_resp(verdict: str, **overrides: Any) -> LLMResponse:
+    args = {"attack": "Send a crafted name.", "stopped_by": "Step 2: escaping.", "verdict": verdict}
+    args.update(overrides)
+    return LLMResponse(
+        text="",
+        tool_calls=[{"id": "tc_o", "name": "submit_second_opinion", "args": args}],
+        input_tokens=40,
+        output_tokens=10,
+        latency_s=0.25,
+        cost_usd=0.02,
+    )
+
+
+def _false_verdict(**overrides: Any) -> LLMResponse:
+    args: dict[str, Any] = {
+        "verdict": "false",
+        "reason": "Escaped in guard.js",
+        "file": "guard.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "return escapeHtml(String(value));",
+    }
+    args.update(overrides)
+    return _verdict_resp(**args)
+
+
+def test_second_opinion_agree_drops_and_is_counted(tmp_path: Path) -> None:
+    _repo_root, _task, sandbox = _make_app(tmp_path)
+    client = _FakeLLMClient([_false_verdict(), _opinion_resp("agree")])
+    outcome = check_finding(_sample_finding(), sandbox, client, second_opinion=True)
+
+    assert outcome.kept is False
+    assert outcome.steps == 2
+    assert outcome.tokens == 15 + 50
+    assert outcome.latency_s == pytest.approx(0.75)
+    assert outcome.cost == pytest.approx(0.03)
+    assert outcome.record["second_opinion"]["verdict"] == "agree"
+    assert outcome.record["second_opinion"]["attack"] == "Send a crafted name."
+
+    messages, tools, _ = client.calls[1]
+    assert [m["role"] for m in messages] == ["system", "user"]
+    assert messages[0]["content"] == SECOND_OPINION_SYSTEM_PROMPT
+    assert [t["name"] for t in tools or []] == ["submit_second_opinion"]
+    user_text = messages[1]["content"]
+    assert user_text.index("Potential XSS.") < user_text.index("Escaped in guard.js")
+    assert user_text.index("File: `app.js`") < user_text.index("File: `guard.js`")
+    assert "secret-target-name" not in user_text
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        _opinion_resp("disagree"),
+        _opinion_resp("unsure"),
+        _opinion_resp("maybe"),
+        _opinion_resp("agree", attack=""),
+        _opinion_resp("agree", stopped_by=None),
+        LLMResponse(text="I agree"),
+        LLMResponse(text="", tool_calls=[{"id": "x", "name": "submit_second_opinion", "args": "agree"}]),
+    ],
+)
+def test_anything_but_a_reasoned_agree_keeps_the_finding(tmp_path: Path, reply: LLMResponse) -> None:
+    _repo_root, _task, sandbox = _make_app(tmp_path)
+    client = _FakeLLMClient([_false_verdict(), reply])
+    outcome = check_finding(_sample_finding(), sandbox, client, second_opinion=True)
+    assert outcome.kept is True
+    assert outcome.record["kept"] is True
+    assert outcome.record["second_opinion"]["verdict"] != "agree"
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        _verdict_resp(verdict="real"),
+        _verdict_resp(verdict="unsure"),
+        _false_verdict(evidence="return madeUp(value);"),
+    ],
+)
+def test_second_opinion_only_asked_before_a_drop(tmp_path: Path, first: LLMResponse) -> None:
+    _repo_root, _task, sandbox = _make_app(tmp_path)
+    client = _FakeLLMClient([first])
+    outcome = check_finding(_sample_finding(), sandbox, client, second_opinion=True)
+    assert outcome.kept is True
+    assert len(client.calls) == 1
+    assert "second_opinion" not in outcome.record
+
+
+def test_second_opinion_includes_a_shared_file_once(tmp_path: Path) -> None:
+    _repo_root, _task, sandbox = _make_app(tmp_path)
+    first = _false_verdict(
+        file="app.js", line_start=1, line_end=1, evidence="const a = runQuery(req.query.q);"
+    )
+    client = _FakeLLMClient([first, _opinion_resp("disagree")])
+    check_finding(_sample_finding(), sandbox, client, second_opinion=True)
+    assert client.calls[1][0][1]["content"].count("File: `app.js`") == 1
+
+
+def test_v4d_repeats_v4c_requests_and_differs_only_by_the_second_opinion(tmp_path: Path) -> None:
+    repo_root, task, _sandbox = _make_app(tmp_path)
+    empty = LLMResponse(text="[]", input_tokens=5, output_tokens=2)
+    shared = [
+        LLMResponse(text=json.dumps([_sample_finding().model_dump()]), input_tokens=10, output_tokens=5),
+        *[empty] * 5,
+        _false_verdict(),
+    ]
+    results = {}
+    clients = {}
+    for name, run, extra in (
+        ("v4c", run_v4c, []),
+        ("v4d", run_v4d, [_opinion_resp("disagree")]),
+    ):
+        clients[name] = _FakeLLMClient([*shared, *extra])
+        results[name] = run(
+            task,
+            clients[name],
+            AgentConfig(repo_root=repo_root, traces_dir=tmp_path / "traces", run_id=name),
+            snapshot_path=tmp_path / f"osv_{name}.json",
+            http_client=_mock_osv_client({}),
+        )
+
+    assert clients["v4d"].calls[:7] == clients["v4c"].calls
+    assert len(clients["v4d"].calls) == 8
+    assert results["v4c"].findings == []
+    assert [f.vuln_class for f in results["v4d"].findings] == [VulnClass.XSS]
+    assert results["v4d"].steps == results["v4c"].steps + 1
+    assert results["v4d"].tokens == results["v4c"].tokens + 50
+    assert eval_run.VARIANTS["V4D"] == {"runner": "v4d"}

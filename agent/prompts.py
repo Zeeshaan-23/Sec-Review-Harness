@@ -131,6 +131,17 @@ Finish by calling submit_verdict with one of these verdicts:
 Never answer "false" because you suspect a protection exists. You must have seen it.
 """
 
+SECOND_OPINION_SYSTEM_PROMPT: str = """One reviewer reported a security finding. A checker says the finding is wrong and quotes code as proof.
+Decide whether the quoted code really proves it. The checker may be mistaken.
+First, describe step by step how an attacker would try to use the reported bug, including sending requests directly without using the app's own pages.
+Then say at which step the quoted code stops the attack, and how.
+Finish by calling submit_second_opinion with one of these verdicts:
+- "agree": the quoted code clearly stops the attack at a step you can name.
+- "disagree": the attack still works, or the quoted code does not stop it.
+- "unsure": anything else.
+Code that is only related to the topic is not proof.
+"""
+
 SUBMIT_FINDINGS_SPEC: dict[str, Any] = {
     "name": "submit_findings",
     "description": (
@@ -233,5 +244,29 @@ SUBMIT_VERDICT_SPEC: dict[str, Any] = {
             },
         },
         "required": ["verdict", "reason"],
+    },
+}
+
+SUBMIT_SECOND_OPINION_SPEC: dict[str, Any] = {
+    "name": "submit_second_opinion",
+    "description": "Submit your opinion on whether the checker's quoted code proves the finding wrong.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "attack": {
+                "type": "string",
+                "description": "Step by step, how an attacker would try to use the reported bug.",
+            },
+            "stopped_by": {
+                "type": "string",
+                "description": "The step where the quoted code stops the attack and how, or 'nothing'.",
+            },
+            "verdict": {
+                "type": "string",
+                "enum": ["agree", "disagree", "unsure"],
+                "description": "'agree' only if the quoted code clearly stops the attack.",
+            },
+        },
+        "required": ["attack", "stopped_by", "verdict"],
     },
 }

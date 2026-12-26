@@ -1,4 +1,7 @@
-"""Checker agent for variant V4C: try to disprove each non-OSV finding."""
+"""Checker agent for V4C and V4D: try to disprove each non-OSV finding.
+
+In V4D, a finding is dropped only if a second opinion agrees with the checker.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +14,12 @@ from pydantic import ValidationError
 
 from agent.llm import LLMClient, LLMResponse
 from agent.loop import _append_assistant_message, _execute_tool, _write_trace_step
-from agent.prompts import CHECKER_SYSTEM_PROMPT, SUBMIT_VERDICT_SPEC
+from agent.prompts import (
+    CHECKER_SYSTEM_PROMPT,
+    SECOND_OPINION_SYSTEM_PROMPT,
+    SUBMIT_SECOND_OPINION_SPEC,
+    SUBMIT_VERDICT_SPEC,
+)
 from agent.schema import Finding
 from agent.split import build_file_user_prompt
 from agent.tools import Sandbox, SandboxError, TOOL_SPECS
@@ -20,6 +28,7 @@ from agent.verify import verify
 CHECKER_MAX_STEPS = 5
 CHECKER_MAX_TOKENS_TOTAL = 150000
 VALID_VERDICTS = frozenset({"false", "real", "unsure"})
+SECOND_OPINION_VERDICTS = ("agree", "disagree", "unsure")
 
 CHECKER_TOOLS: list[dict[str, Any]] = [
     spec for spec in TOOL_SPECS if spec.get("name") != "check_dependencies"
@@ -56,9 +65,49 @@ def build_checker_user_prompt(finding: Finding, lines: list[str]) -> str:
     return f"Finding to check:\n```json\n{finding_json}\n```\n\n{file_block}"
 
 
-def _extract_verdict_call(resp: LLMResponse) -> dict[str, Any] | None:
+def _read_lines(sandbox: Sandbox, rel_path: str) -> list[str]:
+    text = sandbox.resolve_path(rel_path).read_text(encoding="utf-8", errors="replace")
+    return text.splitlines()
+
+
+def build_second_opinion_user_prompt(
+    finding: Finding,
+    reason: str,
+    evidence: dict[str, Any],
+    sandbox: Sandbox,
+) -> str:
+    """Format the finding, the checker's claim and the numbered files they point to."""
+    finding_json = json.dumps(finding.model_dump(), indent=2)
+    claim_json = json.dumps({"reason": reason, **evidence}, indent=2)
+    parts = [
+        f"Reported finding:\n```json\n{finding_json}\n```",
+        f"The checker's reason and quoted evidence:\n```json\n{claim_json}\n```",
+        build_file_user_prompt(finding.file, _read_lines(sandbox, finding.file)),
+    ]
+    evidence_file = str(evidence["file"])
+    if sandbox.resolve_path(evidence_file) != sandbox.resolve_path(finding.file):
+        parts.append(build_file_user_prompt(evidence_file, _read_lines(sandbox, evidence_file)))
+    return "\n\n".join(parts)
+
+
+def _parse_second_opinion(resp: LLMResponse) -> dict[str, Any]:
+    """Return attack, stopped_by and verdict. The verdict is None if the reply is unusable."""
+    tc = _find_tool_call(resp, "submit_second_opinion")
+    args = tc.get("args") if tc is not None else None
+    if not isinstance(args, dict):
+        return {"attack": None, "stopped_by": None, "verdict": None}
+    opinion = {k: args.get(k) for k in ("attack", "stopped_by", "verdict")}
+    explained = all(
+        isinstance(opinion[k], str) and opinion[k].strip() for k in ("attack", "stopped_by")
+    )
+    if not explained or opinion["verdict"] not in SECOND_OPINION_VERDICTS:
+        opinion["verdict"] = None
+    return opinion
+
+
+def _find_tool_call(resp: LLMResponse, name: str) -> dict[str, Any] | None:
     for tc in resp.tool_calls:
-        if tc.get("name") == "submit_verdict":
+        if tc.get("name") == name:
             return tc
     return None
 
@@ -113,8 +162,12 @@ def check_finding(
     temperature: float = 0.0,
     max_steps: int = CHECKER_MAX_STEPS,
     trace_path: Path | None = None,
+    second_opinion: bool = False,
 ) -> _SingleCheckOutcome:
-    """Check one finding in an isolated conversation; keep by default."""
+    """Check one finding in an isolated conversation; keep by default.
+
+    With `second_opinion`, a finding is dropped only if a fresh reviewer agrees.
+    """
     try:
         resolved = sandbox.resolve_path(finding.file)
         if not resolved.is_file():
@@ -158,6 +211,7 @@ def check_finding(
         reason: str,
         evidence: dict[str, Any] | None = None,
         verify_error: str | None = None,
+        opinion: dict[str, Any] | None = None,
     ) -> _SingleCheckOutcome:
         rec: dict[str, Any] = {
             "finding": finding.model_dump(),
@@ -172,6 +226,8 @@ def check_finding(
         }
         if verify_error is not None:
             rec["verify_error"] = verify_error
+        if opinion is not None:
+            rec["second_opinion"] = opinion
         return _SingleCheckOutcome(
             kept=kept,
             record=rec,
@@ -207,7 +263,7 @@ def check_finding(
         cost += resp.cost_usd
         _append_assistant_message(messages, resp)
 
-        verdict_tc = _extract_verdict_call(resp)
+        verdict_tc = _find_tool_call(resp, "submit_verdict")
         if verdict_tc is not None:
             if trace_path is not None:
                 _write_trace_step(trace_path, step=step, resp=resp, tool_results=[])
@@ -241,11 +297,34 @@ def check_finding(
                     )
                 ok, err = _validate_false_evidence(finding, args, sandbox)
                 if ok:
+                    opinion: dict[str, Any] | None = None
+                    if second_opinion:
+                        op_resp = client.chat(
+                            [
+                                {"role": "system", "content": SECOND_OPINION_SYSTEM_PROMPT},
+                                {
+                                    "role": "user",
+                                    "content": build_second_opinion_user_prompt(
+                                        finding, reason, evidence_obj or {}, sandbox
+                                    ),
+                                },
+                            ],
+                            tools=[SUBMIT_SECOND_OPINION_SPEC],
+                            temperature=temperature,
+                        )
+                        steps += 1
+                        tokens += op_resp.input_tokens + op_resp.output_tokens
+                        latency_s += op_resp.latency_s
+                        cost += op_resp.cost_usd
+                        if trace_path is not None:
+                            _write_trace_step(trace_path, step=steps, resp=op_resp, tool_results=[])
+                        opinion = _parse_second_opinion(op_resp)
                     return _finish(
-                        kept=False,
+                        kept=opinion is not None and opinion["verdict"] != "agree",
                         verdict="false",
                         reason=reason,
                         evidence=evidence_obj,
+                        opinion=opinion,
                     )
                 return _finish(
                     kept=True,
@@ -324,6 +403,7 @@ def check_findings(
     max_steps: int = CHECKER_MAX_STEPS,
     max_tokens_total: int = CHECKER_MAX_TOKENS_TOTAL,
     trace_dir: Path | None = None,
+    second_opinion: bool = False,
 ) -> CheckResult:
     """Run the checker agent on each finding until done or the token cap is reached."""
     result = CheckResult()
@@ -358,6 +438,7 @@ def check_findings(
             temperature=temperature,
             max_steps=max_steps,
             trace_path=finding_trace,
+            second_opinion=second_opinion,
         )
         if outcome.kept:
             result.kept_findings.append(finding)
