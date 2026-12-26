@@ -80,3 +80,22 @@
 - Study the 12 bugs in `docs/notes_ground_truth.md`.
 - Run V0, V0S and V3 on D19 and D20, unchanged, and check whether splitting by file still wins.
 - Run V0 and V3 on Groq, to see whether splitting and the verifier help that model.
+
+## 2026-12-26
+### Done
+- Ran V0, V0S, V3 and V3L on the notes app. V0S beats V0 again (8 of 12 bugs against 3), and V3L matches V0S on average for six times the tokens.
+- Added V4A (OSV lookup), V4B (second search with a checklist) and V4C (checker agent). V4B is the best so far: 10 of 12 bugs in every trial on the notes app.
+- Added V4D (second opinion before a deletion). Tested with a fake model only, not scored yet.
+- Built `scripts/loop.py` to automate builds and evals, tried it, and went back to copy and paste. It stays in the repo as an option.
+- All 191 pytest tests passing.
+
+### Found
+- V4C deleted 2 real bugs, both with a quote that exists but proves nothing.
+- `data/known_vulns.json` contains the planted package versions, so V3's credit for that bug is not fair evidence for tools.
+- NV8 (unlimited reset codes) and NV9 (admin check for logged-out visitors) are still missed by every V4 run.
+
+### Next
+- After the Gemini quota resets: finish V4C trial 3 on D09 and D10, then run V4D on D19, D20, D09 and D10.
+- Apply the V4D rule, then stop adding features.
+- Review the DECISIONS entries marked "(to review)".
+- Prepare the held-out apps and run the final version on them once.

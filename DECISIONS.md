@@ -113,3 +113,30 @@
 - Separate results (to review): CaterCart and notes never share a table. Pooling them could hide a reviewer that is good on one app and bad on the other.
 - Rejected (to review): bugs written in the comments or in names like `unsafe_search`. That tests reading, not reviewing.
 - Trade-off: it is still an app made for this project, so it is weaker proof than outside code. The scorer accepts one location per bug, so a two-file bug reported in the other file gets no credit.
+
+## Ask a real database about old packages (V4A) (to review)
+- Decision: plain code looks up every exactly pinned package in the public OSV database. The replies are saved in `data/osv_snapshot.json`, so results are repeatable.
+- Why: V3 got this bug from a small local list that contains the versions I planted. That is like giving it the answer.
+- Result: notes app 8, 8, 8 to 9, 9, 9 bugs, for no extra tokens. One vague false alarm about FastAPI also went away.
+- Rejected: letting the model judge versions from memory.
+- Trade-off: version ranges such as `^4.21.2` are skipped, not proven safe. If a lookup fails, the run stops instead of calling the package safe.
+
+## Search a second time with a checklist (V4B)
+- Decision: read each file again with a prompt that goes through all 14 bug classes, and build this before the checker.
+- Why: a missed bug is worse than a false alarm. V4A missed three bugs in every trial, although the main code for each was in one file the model had already read.
+- Result: notes app 9, 9, 9 to 10, 10, 10 bugs, at 2.4 times the tokens. CaterCart went from 11, 10, 11 to 11, 11, 11, which is not proven.
+- Keeping it fair (to review): the prompt gives no hint about the missed bugs. If I reword it after seeing scores, it gets a new variant name.
+
+## Let a checker delete findings, but only with a quote (V4C)
+- Decision: a checker agent tries to disprove each finding. If it isn't sure, the finding stays. It may delete one only if its quoted proof exists in the code.
+- Why: a missed bug is worse than a false alarm, so doubt must favour keeping the finding.
+- Result so far (10 of 12 runs): no false alarms on the clean notes app, but 8, 10, 10 bugs on the buggy one. It deleted 5 findings: 3 mistakes and 2 real bugs.
+- Lesson: checking that a quote exists doesn't check that it proves the point.
+- Rejected (to review): Groq as the checker. Its free tier allows too few requests a day.
+
+## Ask for a second opinion before deleting (V4D)
+- Decision: a fresh reviewer must describe the attack and name the step where the quoted code stops it. Anything but a clear "agree" keeps the finding.
+- Why: both real bugs lost in V4C had a genuine quote and wrong reasoning.
+- Rejected: only labelling doubtful findings, and removing the checker.
+- Rule set before the first run: V4D stays only if it finds at least as many bugs as V4B in every trial on D19 and D09. Otherwise V4B is final.
+- Trade-off (to review): I wrote this prompt after seeing how V4C failed, so a good score on these two apps is weak proof. The held-out apps are the real test.

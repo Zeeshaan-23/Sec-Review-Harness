@@ -4,7 +4,7 @@
 
 This project answers a simple question with real numbers: *can a large language model act as an automated web-app security reviewer, and how reliably?* Instead of wiring an LLM to a prompt and eyeballing the output, it treats the agent as a system to be **measured** — scored on precision, recall, hallucination rate, cost, and latency against apps with a known set of planted bugs.
 
-> **Status:** active work-in-progress. The agent, four LLM review variants, a Semgrep baseline and a clean-app test all run on one practice app. A second app, held-out apps and the dashboard come next. See the [Roadmap](#roadmap).
+> **Status:** active work-in-progress. The LLM review variants, a Semgrep baseline and clean-app tests run on two practice apps in two languages. Held-out apps and the dashboard come next. See the [Roadmap](#roadmap).
 
 ---
 
@@ -76,7 +76,7 @@ Every run writes a step-by-step **JSONL trace** (model text, tool calls, tool re
 
 This is the centerpiece.
 
-- **Ground-truth benchmark:** deliberately-vulnerable practice apps (an Express/SQLite ordering app with 12 planted bugs; more planned), each bug labeled with its class, file, and line range.
+- **Ground-truth benchmark:** deliberately-vulnerable practice apps (an Express/SQLite ordering app and a FastAPI/SQLite notes app, with 12 planted bugs each), each bug labeled with its class, file, and line range.
 - **14 vulnerability classes:** SQL injection, broken access control / IDOR, XSS, path traversal, hardcoded secrets, client-trusted values, missing auth, insecure session/JWT, open redirect, missing rate limit, vulnerable dependency, and more.
 - **Scorer with a defined match rule:** a finding matches a bug when the vuln class is the same, the file is the same, and the lines overlap within a tolerance. Matching is **1-to-1** (closest-by-line wins), so two nearby bugs can't both be "found" by one vague finding.
 - **Honest metrics:** precision, recall, fabrication rate, near-miss, duplicates, and step-limit hit rate, plus latency and cost. Batch results are reported as **mean and min-max over at least 3 trials**, because LLMs are non-deterministic: with identical settings, one model found 1 of 3 bugs on a task in one trial and 3 of 3 in the next.
@@ -84,15 +84,17 @@ This is the centerpiece.
 - **Pooled scoring:** every bug counts equally. The whole-app task is reported separately because it repeats the same 12 bugs as the smaller tasks.
 - **Dev vs. held-out split:** the harness is tuned on "dev" apps, and final numbers will be reported on **unseen "held-out" apps** (planned) — a deliberate guard against overfitting the tool to its own test set.
 - **Baselines:** a raw single prompt (V0), a raw prompt per file (V0S) and **Semgrep**, a standard static analyzer, all scored by the same scorer.
-- **Clean-app test:** task D10 has no planted bugs, so every finding is a false positive. It gets its own table and never touches recall.
+- **Clean-app tests:** tasks D10 and D20 have no planted bugs, so every finding is a false positive. They get their own tables and never touch recall.
 
 ---
 
 ## Results so far
 
-These are **development results on one practice app with one main model** (Gemini 3.5 Flash-Lite, 3 trials). They are not a final benchmark.
+These are **development results on two practice apps with one main model** (Gemini 3.5 Flash-Lite, 3 trials). They are not a final benchmark: both apps were used to improve the reviewer, so the final numbers must come from apps it has never seen.
 
-The four LLM variants:
+### First app: CaterCart (Express)
+
+The first four LLM variants:
 - **V0**: one plain prompt with all the files in it. No tools.
 - **V2**: the agent. It explores with tools, and a verifier checks every quote.
 - **V3**: the agent and verifier again, but with a fresh, short review for each file.
@@ -111,7 +113,7 @@ D01-D08 together contain the same 12 bugs as D09. The difference is that each sm
 
 V0S loses one bug in every whole-app trial partly because of a scoring rule. Two planted price bugs sit three lines apart, and V0S describes both in one finding. One finding can match only one bug.
 
-### False alarms on a clean app
+### False alarms on the clean CaterCart copy
 
 Task D10 reviews a clean copy of the app, so every finding is a false alarm. Each reviewer ran 3 times, except Semgrep, which gives the same answer every time.
 
@@ -125,13 +127,54 @@ In one V3 run, the review of `routes/orders.js` ran out of tokens, so that zero 
 
 V0 and V2 are not in this test. Their prompt includes the folder name `catercart-fixed`, which would tell the model that the app is clean.
 
+### Second app: notes (FastAPI)
+
+Does the lesson hold on another app, in another language? The notes app has 31 files to review and 12 planted bugs, and five of them need two files to understand. V0, V0S and V3 ran on it unchanged. V3L is V3 with a limit of 300,000 tokens instead of 150,000, agreed before its run, because V3 hit its limit in every trial.
+
+| Variant | Recall, mean (min-max) | Bugs found per trial, of 12 | False positives, 3 trials | Tokens per run | False alarms on the clean copy, per run |
+| --- | --- | --- | --- | --- | --- |
+| V0 | 0.250 (0.250-0.250) | 3, 3, 3 | 1 | 16,859 | 0, 0, 0 |
+| V0S | 0.667 (0.667-0.667) | 8, 8, 8 | 1 | 30,147 | 1, 0, 1 |
+| V3 | 0.583 (0.500-0.667) | 7, 6, 8 | 3 | 152,660 | 0, 0, 0 |
+| V3L | 0.667 (0.583-0.750) | 8, 7, 9 | 3 | 179,978 | not run |
+
+**It holds.** Splitting by file takes recall from 25% to 67%, and the ranges don't overlap. The full agent with six times the tokens of V0S does no better on average.
+
+Some notes on V3's numbers. Its 3 false positives all describe a real planted bug, but in a second file that the scorer doesn't accept. And its dependency tool reads a small local list that contains the planted package versions, so its credit for that bug is not fair evidence for tools.
+
+V3 also hit its token limit in 2 of its 3 runs on the clean copy, so those zeros are weaker than the others.
+
+### Building on the split: V4
+
+V0S and V3 missed different bugs, so V4 adds one part at a time to V0S:
+- **V4A**: V0S, plus plain code that looks up every exactly pinned package in the public [OSV](https://osv.dev) database. No extra model calls.
+- **V4B**: V4A, plus a second prompt per file that makes the model go through all 14 bug classes one by one before it answers.
+- **V4C**: V4B, plus a checker agent with read-only tools that tries to disprove each finding. It may delete one only if its quoted proof exists in the code.
+- **V4D**: V4C, but a deletion also needs a second opinion that names the step where the quoted code stops the attack. Built, not scored yet.
+
+| Variant | Notes app: bugs found, of 12 | False positives, 3 trials | Tokens per run | False alarms on the clean notes app, per run | CaterCart: bugs found, of 12 |
+| --- | --- | --- | --- | --- | --- |
+| V0S | 8, 8, 8 | 1 | 30,147 | 1, 0, 1 | 11, 10, 11 |
+| V4A | 9, 9, 9 | 1 | 30,147 | 0, 0, 1 | 11, 10, 11 |
+| V4B | **10, 10, 10** | 3 | 71,030 | 1, 0, 1 | 11, 11, 11 |
+| V4C | 8, 10, 10 | 2 | 165,735 | 0, 0, 0 | 11, 11 (third trial pending) |
+
+None of the V4 variants raised a false alarm on the clean CaterCart copy (V4C: 2 of 3 trials so far). V4B's first trial on both notes copies is marked `partial`, because at least one second-pass reply was not valid JSON.
+
+- **The second prompt helped where more context didn't.** V4B finds the server-side request forgery bug in every trial. V0S had already been shown that file and reported nothing.
+- **A real quote is not proof.** V4C deleted 5 findings. Three were real mistakes, and two were real bugs. In both bad cases the quoted code existed, so the quote check passed, but it didn't stop the attack. V4D tests a fix for this.
+- **Two bugs are still missed by every V4 run so far**: unlimited guesses for a password reset code, and an admin check that lets logged-out visitors through.
+- **Known limit:** V4A checks only exact versions. CaterCart has 9 packages with version ranges, and those are skipped, not proven safe.
+
+The rule for V4D was set before its first run: it stays only if it finds at least as many bugs as V4B in every trial on both apps. Otherwise V4B is the final version.
+
 ### Compared with Semgrep
 
-Semgrep Community Edition 1.190.0, with the `p/default` and `p/owasp-top-ten` rules on the same files, found **3 of the 12 bugs** with 3 false positives. It caught the unsafe JWT decode, the XSS and the path traversal. Results that fit none of the 14 classes count as false positives; there was one, a CSRF reminder.
+Semgrep Community Edition 1.190.0, with the `p/default` and `p/owasp-top-ten` rules on the CaterCart files, found **3 of the 12 bugs** with 3 false positives. It caught the unsafe JWT decode, the XSS and the path traversal. Results that fit none of the 14 classes count as false positives; there was one, a CSRF reminder.
 
 ### A second model
 
-The same V0S review with Groq `gpt-oss-120b` on the whole app, 3 trials:
+The same V0S review with Groq `gpt-oss-120b` on the whole CaterCart app, 3 trials:
 
 | Model | Recall, mean (min-max) | Bugs found per trial, of 12 | False positives, 3 trials | Findings that failed the quote check | Tokens per run |
 | --- | --- | --- | --- | --- | --- |
@@ -161,9 +204,9 @@ Each row is from development runs on a single task (D01):
 
 ## Tech stack
 
-- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (139 passing tests), **Streamlit** (dashboard, planned).
+- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (191 passing tests), **Streamlit** (dashboard, planned).
 - **LLMs:** Gemini + Groq `gpt-oss-120b` behind a unified, cached, retrying client.
-- **Target app under review:** Node/Express + SQLite + EJS.
+- **Target apps under review:** Node/Express + SQLite + EJS, and FastAPI + SQLite + Jinja2.
 - **Baseline tool:** Semgrep Community Edition, in its own virtual environment.
 
 ---
@@ -179,6 +222,8 @@ agent/
   loop.py        # the agent loop + guards + JSONL traces
   split.py       # V3: a fresh agent review for each file, then merge
   verify.py      # citation verifier (anti-hallucination)
+  deps.py        # V4A-V4D runner + dependency check against OSV
+  check.py       # V4C/V4D: checker agent and second opinion
 evals/
   score.py       # scorer + match rule + metrics
   run.py         # resumable batch runner + summary tables
@@ -190,16 +235,18 @@ scripts/
   compare.py     # compare two variants from saved results
   check_notes_app.py   # exercises the clean notes app
   check_notes_bugs.py  # proves the 12 planted bugs on 127.0.0.1
+  loop.py        # optional build-and-eval automation (not needed to run anything)
 tasks/
   dev/           # dev tasks (YAML): D01-D08 small, D09 whole app, D10 clean app (CaterCart);
                  # D11-D18 small, D19 whole app, D20 clean app (notes)
 targets/
   catercart/         # deliberately-vulnerable practice app (12 bugs)
   catercart-fixed/   # clean copy, used only for the false alarm test (D10)
-  notes-a/           # second practice app, FastAPI, 12 planted bugs (no results yet)
+  notes-a/           # second practice app, FastAPI, 12 planted bugs
   notes-b/           # the same app without the planted bugs (D20)
 data/
-  known_vulns.json   # known-vulnerable package versions
+  known_vulns.json   # small local list, used by the V1-V3 dependency tool
+  osv_snapshot.json  # saved OSV replies with their lookup date, used by V4
 dashboard/
   app.py         # Streamlit dashboard (placeholder)
 docs/
@@ -213,6 +260,8 @@ results/
   clean.csv      # false alarms on the clean app
   groq_v0s.csv   # second model
   semgrep.csv    # Semgrep baseline
+  notes.csv      # V0, V0S, V3 and V3L on the notes app
+  v4.csv         # V4A-V4C on both apps
   traces/        # per-run JSONL traces (generated locally, not committed)
   cache/         # LLM response cache
 tests/           # unit tests
@@ -268,7 +317,9 @@ python scripts/compare.py --csv results/v0_repaired.csv results/v0s.csv --model 
 - [x] Baselines: raw prompt (V0), raw prompt per file (V0S), Semgrep
 - [x] File-by-file review (V3) and its control (V0S)
 - [x] False alarm test on a clean app
-- [ ] Second practice app, to check that the lesson holds beyond CaterCart (next)
+- [x] Second practice app: the lesson holds beyond CaterCart
+- [x] Dependency check (V4A), second prompt (V4B) and checker agent (V4C)
+- [ ] Second opinion before a deletion (V4D): built, evals next
 - [ ] Full ablation study, including V1 (agent without the verifier)
 - [ ] Held-out apps (e.g. OWASP Juice Shop)
 - [ ] Streamlit results dashboard
