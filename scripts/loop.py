@@ -12,6 +12,7 @@ import ctypes
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -31,7 +32,10 @@ from agent.llm import PROVIDERS
 
 LA_TZ = ZoneInfo("America/Los_Angeles")
 MAX_LIMIT_WAITS = 3
+MAX_SLEEP_STEP_S = 60.0
 AGY_PRINT_TIMEOUT = "15m"
+GIT_STATUS_CMD = ["git", "status", "--porcelain", "--untracked-files=all"]
+AFTER_BUILD_NEXT_STEP = "Review the changes, commit them yourself, then run the same job with --evals-only."
 
 # Windows SetThreadExecutionState flags
 ES_CONTINUOUS = 0x80000000
@@ -220,6 +224,22 @@ def next_la_midnight_plus_5(now: datetime) -> datetime:
     return datetime(next_day.year, next_day.month, next_day.day, 0, 5, 0, tzinfo=LA_TZ)
 
 
+def wait_until(
+    target: datetime,
+    *,
+    now_fn: Callable[[], datetime],
+    sleep_fn: Callable[[float], None],
+    max_step_s: float = MAX_SLEEP_STEP_S,
+) -> None:
+    """Sleep in steps of at most max_step_s, checking the clock each time."""
+    target_utc = target.astimezone(timezone.utc)
+    while True:
+        remaining = (target_utc - now_fn().astimezone(timezone.utc)).total_seconds()
+        if remaining <= 0:
+            return
+        sleep_fn(min(remaining, max_step_s))
+
+
 @contextmanager
 def keep_awake() -> Iterator[None]:
     """Keep Windows awake while running/waiting, always restoring previous state."""
@@ -352,11 +372,21 @@ def _default_run(
     )
 
 
+def _format_cmd_output(res: subprocess.CompletedProcess[str]) -> str:
+    """Format both stdout and stderr of a failed command."""
+    parts = [p.strip() for p in (res.stdout or "", res.stderr or "") if p and p.strip()]
+    return "\n".join(parts) if parts else "(no output)"
+
+
 def _default_stream(cmd: list[str], *, cwd: Path, print_fn: Callable[[str], None]) -> tuple[int, str]:
     """Run a command, streaming combined stdout/stderr live and returning (code, text)."""
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -372,26 +402,14 @@ def _default_stream(cmd: list[str], *, cwd: Path, print_fn: Callable[[str], None
     return rc, "".join(chunks)
 
 
-def _require_clean_and_main(
+def _require_branch_main(
     run_fn: Callable[..., subprocess.CompletedProcess[str]],
     repo_root: Path,
 ) -> None:
-    status = run_fn(["git", "status", "--porcelain"], cwd=repo_root)
-    if status.returncode != 0:
-        raise LoopError(
-            f"git status failed: {status.stderr.strip()}",
-            "Check that this folder is a valid git repository and rerun.",
-        )
-    if status.stdout.strip():
-        raise LoopError(
-            "Git working tree is not clean.",
-            "Commit or clean up your local changes, then rerun.",
-        )
-
     branch = run_fn(["git", "branch", "--show-current"], cwd=repo_root)
     if branch.returncode != 0:
         raise LoopError(
-            f"git branch failed: {branch.stderr.strip()}",
+            f"git branch failed: {_format_cmd_output(branch)}",
             "Check your git branch and rerun.",
         )
     current = branch.stdout.strip()
@@ -399,6 +417,46 @@ def _require_clean_and_main(
         raise LoopError(
             f"Current branch is '{current}', expected 'main'.",
             "Switch to the 'main' branch and rerun.",
+        )
+
+
+def _require_clean_and_main(
+    run_fn: Callable[..., subprocess.CompletedProcess[str]],
+    repo_root: Path,
+) -> None:
+    status = run_fn(GIT_STATUS_CMD, cwd=repo_root)
+    if status.returncode != 0:
+        raise LoopError(
+            f"git status failed: {_format_cmd_output(status)}",
+            "Check that this folder is a valid git repository and rerun.",
+        )
+    if status.stdout.strip():
+        raise LoopError(
+            "Git working tree is not clean.",
+            "Commit or clean up your local changes, then rerun.",
+        )
+    _require_branch_main(run_fn, repo_root)
+
+
+def _require_evals_only_state(
+    run_fn: Callable[..., subprocess.CompletedProcess[str]],
+    repo_root: Path,
+    allowed_paths: list[str],
+) -> None:
+    _require_branch_main(run_fn, repo_root)
+    status = run_fn(GIT_STATUS_CMD, cwd=repo_root)
+    if status.returncode != 0:
+        raise LoopError(
+            f"git status failed: {_format_cmd_output(status)}",
+            "Check that this folder is a valid git repository and rerun.",
+        )
+    changed = parse_porcelain_paths(status.stdout)
+    allowed_norm = {_normalize_rel_path(p) for p in allowed_paths if _normalize_rel_path(p)}
+    unexpected = sorted({p for p in changed if _normalize_rel_path(p) not in allowed_norm})
+    if unexpected:
+        raise LoopError(
+            f"Unexpected changed or staged file(s) for --evals-only: {', '.join(unexpected)}.",
+            "Commit or clean up those files, then rerun with --evals-only.",
         )
 
 
@@ -439,24 +497,25 @@ def _check_build_changes(
     repo_root: Path,
     head_before: str,
     allowed_files: list[str],
+    next_step: str = AFTER_BUILD_NEXT_STEP,
 ) -> list[str]:
     head_res = run_fn(["git", "rev-parse", "HEAD"], cwd=repo_root)
     if head_res.returncode != 0:
         raise LoopError(
-            f"git rev-parse HEAD failed: {head_res.stderr.strip()}",
-            "Check git state and rerun.",
+            f"git rev-parse HEAD failed: {_format_cmd_output(head_res)}",
+            next_step,
         )
     if head_res.stdout.strip() != head_before:
         raise LoopError(
             f"HEAD moved during build (was {head_before}, now {head_res.stdout.strip()}).",
-            "Do not let agy commit or change HEAD; inspect git log and fix manually.",
+            next_step,
         )
 
-    status_res = run_fn(["git", "status", "--porcelain"], cwd=repo_root)
+    status_res = run_fn(GIT_STATUS_CMD, cwd=repo_root)
     if status_res.returncode != 0:
         raise LoopError(
-            f"git status failed: {status_res.stderr.strip()}",
-            "Check git state and rerun.",
+            f"git status failed: {_format_cmd_output(status_res)}",
+            next_step,
         )
     changed = parse_porcelain_paths(status_res.stdout)
     if not changed:
@@ -469,7 +528,7 @@ def _check_build_changes(
     if disallowed:
         raise LoopError(
             f"Changed or new file(s) outside allowed 'files': {', '.join(disallowed)}.",
-            "Revert or move those edits manually (this script never deletes or resets your work), then rerun.",
+            next_step,
         )
     return sorted(dict.fromkeys(changed))
 
@@ -479,7 +538,7 @@ def _collect_full_diff(
     repo_root: Path,
 ) -> str:
     diff_res = run_fn(["git", "diff"], cwd=repo_root)
-    status_res = run_fn(["git", "status", "--porcelain"], cwd=repo_root)
+    status_res = run_fn(GIT_STATUS_CMD, cwd=repo_root)
     parts: list[str] = []
     if diff_res.stdout.strip():
         parts.append(diff_res.stdout.rstrip("\n"))
@@ -511,12 +570,20 @@ def run_loop(
 
     skip_to_evals = evals_only or not job.body.strip()
     pytest_result = "skipped"
+    report_rel = f"results/reports/{job.name}.md"
+    out_csvs: list[str] = []
+    for entry in job.evals:
+        for out_path in extract_arg_values(entry, "--out"):
+            if out_path not in out_csvs:
+                out_csvs.append(out_path)
 
     if stream_fn is None:
         stream_fn = lambda cmd, cwd, pf: _default_stream(cmd, cwd=cwd, print_fn=pf)
 
     try:
-        if not skip_to_evals:
+        if skip_to_evals:
+            _require_evals_only_state(run_fn, repo_root, [report_rel, *out_csvs])
+        else:
             # --- Step 1: CHECK ---
             _require_clean_and_main(run_fn, repo_root)
             agy_path = which_fn("agy")
@@ -561,7 +628,12 @@ def run_loop(
                 (loop_dir / "plan.md").write_text(plan_text, encoding="utf-8")
                 print_fn("\n=== PLAN ===\n" + plan_text + "\n")
 
-                status_after_plan = run_fn(["git", "status", "--porcelain"], cwd=repo_root)
+                status_after_plan = run_fn(GIT_STATUS_CMD, cwd=repo_root)
+                if status_after_plan.returncode != 0:
+                    raise LoopError(
+                        f"git status failed: {_format_cmd_output(status_after_plan)}",
+                        "Check git state and rerun.",
+                    )
                 if status_after_plan.stdout.strip():
                     raise LoopError(
                         "Files were modified during PLAN mode.",
@@ -573,6 +645,7 @@ def run_loop(
                         ans = input_fn("What result do you expect and why? ").strip()
                         if ans:
                             prediction = ans
+                            (loop_dir / "prediction.txt").write_text(prediction + "\n", encoding="utf-8")
                         else:
                             print_fn("Please enter a non-empty prediction.")
 
@@ -596,7 +669,7 @@ def run_loop(
             head_before_res = run_fn(["git", "rev-parse", "HEAD"], cwd=repo_root)
             if head_before_res.returncode != 0:
                 raise LoopError(
-                    f"git rev-parse HEAD failed: {head_before_res.stderr.strip()}",
+                    f"git rev-parse HEAD failed: {_format_cmd_output(head_before_res)}",
                     "Check git state and rerun.",
                 )
             head_before = head_before_res.stdout.strip()
@@ -628,9 +701,12 @@ def run_loop(
             if pytest_res.returncode != 0:
                 fix_prompt_path = loop_dir / "fix_prompt.md"
                 fix_prompt_path.write_text(
-                    "pytest failed after your changes. Fix the failure once.\n"
+                    "pytest failed after your changes. Fix the root cause once.\n"
+                    "Never delete, skip, or weaken a test.\n"
                     f"Only edit files inside: {', '.join(job.files)}\n"
                     "Do NOT run git or pytest.\n\n"
+                    f"## Job: {job.title}\n{job.body}\n\n"
+                    f"## Approved Plan\n{plan_text}\n\n"
                     f"## pytest output\n{pytest_out}\n",
                     encoding="utf-8",
                 )
@@ -651,7 +727,7 @@ def run_loop(
                 if pytest_res.returncode != 0:
                     raise LoopError(
                         "pytest still failed after one fix attempt.",
-                        "Inspect results/loop/" + job.name + "/pytest_retry.txt and fix manually.",
+                        AFTER_BUILD_NEXT_STEP,
                     )
                 pytest_result = "passed (after 1 fix)"
             else:
@@ -679,10 +755,40 @@ def run_loop(
                 print_fn=print_fn,
             )
             (loop_dir / "learn_response.txt").write_text(learn_raw, encoding="utf-8")
-            quiz = parse_learn_json(learn_raw)
+            try:
+                quiz = parse_learn_json(learn_raw)
+            except LoopError:
+                learn_retry_prompt = loop_dir / "learn_prompt_retry.md"
+                learn_retry_prompt.write_text(
+                    "Your previous reply was not valid JSON.\n"
+                    f"Read the diff in {diff_path.as_posix()} and reply with ONLY a valid JSON object "
+                    'containing non-empty string keys "question", "answer", and "explanation". '
+                    "No markdown fences or extra text.\n"
+                    "Do NOT edit any files.\n",
+                    encoding="utf-8",
+                )
+                _, learn_raw_retry = _call_agy(
+                    agy_path,
+                    mode="plan",
+                    prompt_file=learn_retry_prompt,
+                    run_fn=run_fn,
+                    repo_root=repo_root,
+                    print_fn=print_fn,
+                )
+                (loop_dir / "learn_response_retry.txt").write_text(learn_raw_retry, encoding="utf-8")
+                try:
+                    quiz = parse_learn_json(learn_raw_retry)
+                except LoopError as exc:
+                    raise LoopError(exc.reason, AFTER_BUILD_NEXT_STEP) from exc
 
             print_fn("\n=== LEARN ===\n" + quiz["question"])
-            user_answer = input_fn("Your answer: ").strip()
+            user_answer = ""
+            while not user_answer:
+                ans = input_fn("Your answer: ").strip()
+                if ans:
+                    user_answer = ans
+                else:
+                    print_fn("Please enter a non-empty answer.")
             print_fn(f"\nAnswer: {quiz['answer']}\nExplanation: {quiz['explanation']}\n")
 
             date_str = now_fn().astimezone().strftime("%Y-%m-%d")
@@ -700,31 +806,26 @@ def run_loop(
             if confirm != "yes":
                 raise LoopError(
                     "Commit skipped because user did not answer 'yes'.",
-                    "Review your changes and commit manually when ready.",
+                    AFTER_BUILD_NEXT_STEP,
                 )
 
             add_res = run_fn(["git", "add", "--", *changed_files], cwd=repo_root)
             if add_res.returncode != 0:
                 raise LoopError(
-                    f"git add failed: {add_res.stderr.strip()}",
-                    "Inspect git status and commit manually.",
+                    f"git add failed: {_format_cmd_output(add_res)}",
+                    AFTER_BUILD_NEXT_STEP,
                 )
             commit_res = run_fn(["git", "commit", "-m", job.commit_message], cwd=repo_root)
             if commit_res.returncode != 0:
                 raise LoopError(
-                    f"git commit failed: {commit_res.stderr.strip()}",
-                    "Inspect git status and commit manually.",
+                    f"git commit failed: {_format_cmd_output(commit_res)}",
+                    AFTER_BUILD_NEXT_STEP,
                 )
 
         # --- Step 6: EVALS ---
         eval_tables: list[str] = []
-        out_csvs: list[str] = []
         with keep_awake_fn():
             for idx, entry in enumerate(job.evals, start=1):
-                for out_path in extract_arg_values(entry, "--out"):
-                    if out_path not in out_csvs:
-                        out_csvs.append(out_path)
-
                 cmd = [sys.executable, "-m", "evals.run", *entry]
                 waits = 0
                 while True:
@@ -754,7 +855,7 @@ def run_loop(
                             f"[daily_limit] Waiting until {restart_local} "
                             f"({wait_s:.0f}s) before retry {waits + 1}/{MAX_LIMIT_WAITS}..."
                         )
-                        sleep_fn(wait_s)
+                        wait_until(target_la, now_fn=now_fn, sleep_fn=sleep_fn)
                         waits += 1
                         continue
                     raise LoopError(
@@ -803,24 +904,40 @@ def run_loop(
         add_res = run_fn(["git", "add", "--", *to_add], cwd=repo_root)
         if add_res.returncode != 0:
             raise LoopError(
-                f"git add for report failed: {add_res.stderr.strip()}",
+                f"git add for report failed: {_format_cmd_output(add_res)}",
                 "Inspect git status and commit the report and CSVs manually.",
             )
-        commit_msg = f"Add {job.name} results"
-        commit_res = run_fn(["git", "commit", "-m", commit_msg], cwd=repo_root)
-        if commit_res.returncode != 0:
+        staged_res = run_fn(["git", "diff", "--cached", "--quiet", "--", *to_add], cwd=repo_root)
+        if staged_res.returncode == 0:
+            print_fn("Report and CSV files have no changes; skipping commit.")
+        elif staged_res.returncode == 1:
+            commit_msg = f"Add {job.name} results"
+            commit_res = run_fn(["git", "commit", "-m", commit_msg], cwd=repo_root)
+            if commit_res.returncode != 0:
+                raise LoopError(
+                    f"git commit for report failed: {_format_cmd_output(commit_res)}",
+                    "Inspect git status and commit the report and CSVs manually.",
+                )
+        else:
             raise LoopError(
-                f"git commit for report failed: {commit_res.stderr.strip()}",
+                f"git diff --cached failed: {_format_cmd_output(staged_res)}",
                 "Inspect git status and commit the report and CSVs manually.",
             )
 
         push_res = run_fn(["git", "push"], cwd=repo_root)
         if push_res.returncode != 0:
             print_fn(
-                f"Warning: git push failed (exit {push_res.returncode}): {push_res.stderr.strip()}\n"
+                f"Warning: git push failed (exit {push_res.returncode}): {_format_cmd_output(push_res)}\n"
                 "Your commit is saved locally. Push manually when ready."
             )
         return 0
+    except KeyboardInterrupt:
+        print_fn(
+            "Stopped: interrupted by user (Ctrl+C).\n"
+            f"Next step: review any local changes, then resume with: "
+            f"python scripts/loop.py {job.path.as_posix()} --evals-only"
+        )
+        return 130
     except LoopError as exc:
         print_fn(f"Stopped: {exc.reason}\nNext step: {exc.next_step}")
         return 1
@@ -834,6 +951,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         job = parse_job_file(args.job)
+    except KeyboardInterrupt:
+        print(
+            f"Stopped: interrupted by user (Ctrl+C).\n"
+            f"Next step: resume with: python scripts/loop.py {args.job.as_posix()} --evals-only",
+            file=sys.stderr,
+        )
+        return 130
     except LoopError as exc:
         print(f"Stopped: {exc.reason}\nNext step: {exc.next_step}", file=sys.stderr)
         return 1
