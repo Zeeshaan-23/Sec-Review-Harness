@@ -93,7 +93,7 @@
 ### Found
 - V4C deleted 2 real bugs, both with a quote that exists but proves nothing.
 - `data/known_vulns.json` contains the planted package versions, so V3's credit for that bug is not fair evidence for tools.
-- NV8 (unlimited reset codes) and NV9 (admin check for logged-out visitors) are still missed by every V4 run.
+- NV8 (unlimited reset codes) and NV9 (admin check for logged-out visitors) are still missed by every V4 run with Gemini. In the one Groq trial, V4B found NV8.
 
 ### Next
 - After the Gemini quota resets: finish V4C trial 3 on D09 and D10, then run V4D on D19, D20, D09 and D10.

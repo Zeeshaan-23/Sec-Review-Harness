@@ -163,7 +163,7 @@ None of the V4 variants raised a false alarm on the clean CaterCart copy (V4C: 2
 
 - **The second prompt helped where more context didn't.** V4B finds the server-side request forgery bug in every trial. V0S had already been shown that file and reported nothing.
 - **A real quote is not proof.** V4C deleted 5 findings. Three were real mistakes, and two were real bugs. In both bad cases the quoted code existed, so the quote check passed, but it didn't stop the attack. V4D tests a fix for this.
-- **Two bugs are still missed by every V4 run so far**: unlimited guesses for a password reset code, and an admin check that lets logged-out visitors through.
+- **Two bugs are still missed by every V4 run with Gemini so far**: unlimited guesses for a password reset code, and an admin check that lets logged-out visitors through.
 - **Known limit:** V4A checks only exact versions. CaterCart has 9 packages with version ranges, and those are skipped, not proven safe.
 
 The rule for V4D was set before its first run: it stays only if it finds at least as many bugs as V4B in every trial on both apps. Otherwise V4B is the final version.
