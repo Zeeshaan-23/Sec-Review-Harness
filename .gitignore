@@ -8,3 +8,5 @@ results/smoke.csv
 .venv-notes/
 .venv-notes-a/
 targets/notes-*/build/
+results/loop/
+docs/LEARNING.md

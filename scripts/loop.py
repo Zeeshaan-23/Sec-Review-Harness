@@ -1,0 +1,844 @@
+"""Automated build-learn-eval-report loop driver.
+
+Usage:
+    python scripts/loop.py jobs/NAME.md [--evals-only]
+"""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import ctypes
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+from typing import Any, Callable, Iterator
+from zoneinfo import ZoneInfo
+
+import yaml
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from agent.llm import PROVIDERS
+
+LA_TZ = ZoneInfo("America/Los_Angeles")
+MAX_LIMIT_WAITS = 3
+AGY_PRINT_TIMEOUT = "15m"
+
+# Windows SetThreadExecutionState flags
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+
+
+class LoopError(RuntimeError):
+    """Raised when the loop must stop cleanly with a reason and next step."""
+
+    def __init__(self, reason: str, next_step: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.next_step = next_step
+
+
+@dataclass
+class Job:
+    """Parsed job specification from jobs/NAME.md."""
+
+    name: str
+    path: Path
+    title: str
+    commit_message: str
+    files: list[str]
+    evals: list[list[str]]
+    compare: list[list[str]] = field(default_factory=list)
+    body: str = ""
+
+
+def parse_job_file(path: Path) -> Job:
+    """Parse a job markdown file with YAML front matter and optional body."""
+    raw = path.read_text(encoding="utf-8")
+    if not raw.startswith("---"):
+        raise LoopError(
+            f"Job file {path} is missing YAML front matter (expected leading '---').",
+            "Add YAML front matter delimited by '---' lines and rerun.",
+        )
+
+    lines = raw.splitlines(keepends=True)
+    end_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+    if end_idx is None:
+        raise LoopError(
+            f"Job file {path} has unterminated YAML front matter.",
+            "Add a closing '---' line after the YAML fields and rerun.",
+        )
+
+    meta = yaml.safe_load("".join(lines[1:end_idx])) or {}
+    if not isinstance(meta, dict):
+        raise LoopError(
+            f"Job file {path} front matter must be a YAML mapping.",
+            "Fix the front matter syntax and rerun.",
+        )
+
+    body = "".join(lines[end_idx + 1 :]).strip()
+
+    for key in ("title", "commit_message", "files", "evals"):
+        if key not in meta:
+            raise LoopError(
+                f"Job file {path} is missing required field '{key}'.",
+                f"Add '{key}' to the YAML front matter and rerun.",
+            )
+
+    def _as_arg_lists(value: Any, field_name: str) -> list[list[str]]:
+        if value is None:
+            return []
+        if not isinstance(value, list) or not all(isinstance(item, list) for item in value):
+            raise LoopError(
+                f"Job field '{field_name}' must be a list of argument lists.",
+                f"Update '{field_name}' in {path} to be a list of lists of strings.",
+            )
+        return [[str(a) for a in item] for item in value]
+
+    files = meta["files"]
+    if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+        raise LoopError(
+            f"Job field 'files' must be a list of strings.",
+            f"Update 'files' in {path} and rerun.",
+        )
+
+    return Job(
+        name=path.stem,
+        path=path,
+        title=str(meta["title"]),
+        commit_message=str(meta["commit_message"]),
+        files=[str(f) for f in files],
+        evals=_as_arg_lists(meta["evals"], "evals"),
+        compare=_as_arg_lists(meta.get("compare", []), "compare"),
+        body=body,
+    )
+
+
+def _normalize_rel_path(path_str: str) -> str:
+    """Normalize a repository-relative path for prefix matching."""
+    cleaned = path_str.strip().strip('"').replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned.rstrip("/")
+
+
+def is_path_allowed(rel_path: str, allowed_entries: list[str]) -> bool:
+    """Return True if rel_path matches or is inside one of allowed_entries."""
+    norm = _normalize_rel_path(rel_path)
+    for entry in allowed_entries:
+        allowed = _normalize_rel_path(entry)
+        if not allowed:
+            continue
+        if norm == allowed or norm.startswith(allowed + "/"):
+            return True
+    return False
+
+
+def parse_porcelain_paths(output: str) -> list[str]:
+    """Extract changed and untracked file paths from `git status --porcelain` output."""
+    paths: list[str] = []
+    for line in output.splitlines():
+        if len(line) < 4:
+            continue
+        body = line[3:]
+        if " -> " in body:
+            old_p, new_p = body.split(" -> ", 1)
+            paths.append(_normalize_rel_path(old_p))
+            paths.append(_normalize_rel_path(new_p))
+        else:
+            paths.append(_normalize_rel_path(body))
+    return [p for p in paths if p]
+
+
+def parse_untracked_paths(output: str) -> list[str]:
+    """Extract untracked file paths (`??`) from `git status --porcelain` output."""
+    paths: list[str] = []
+    for line in output.splitlines():
+        if line.startswith("?? "):
+            paths.append(_normalize_rel_path(line[3:]))
+    return [p for p in paths if p]
+
+
+def extract_arg_values(args: list[str], flag: str) -> list[str]:
+    """Return values passed to `flag` in either `--flag val` or `--flag=val` form."""
+    values: list[str] = []
+    prefix = f"{flag}="
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == flag and i + 1 < len(args):
+            values.append(args[i + 1])
+            i += 2
+            continue
+        if tok.startswith(prefix):
+            values.append(tok[len(prefix) :])
+        i += 1
+    return values
+
+
+def _is_gemini_model_token(token: str) -> bool:
+    """Return True if a --models entry refers to a Gemini provider or model."""
+    t = token.strip()
+    if not t:
+        return False
+    if t in PROVIDERS:
+        return t.startswith("gemini") or str(PROVIDERS[t].get("model", "")).startswith("gemini")
+    for prov_name, cfg in PROVIDERS.items():
+        if cfg.get("model") == t:
+            return prov_name.startswith("gemini") or t.startswith("gemini")
+    return t.startswith("gemini")
+
+
+def all_models_are_gemini(eval_args: list[str]) -> bool:
+    """Return True if every model listed in eval_args's --models flag is Gemini."""
+    raw_values = extract_arg_values(eval_args, "--models")
+    models = [m.strip() for v in raw_values for m in v.split(",") if m.strip()]
+    if not models:
+        return False
+    return all(_is_gemini_model_token(m) for m in models)
+
+
+def next_la_midnight_plus_5(now: datetime) -> datetime:
+    """Return 5 minutes after the next midnight in America/Los_Angeles."""
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now_la = now.astimezone(LA_TZ)
+    next_day = now_la.date() + timedelta(days=1)
+    return datetime(next_day.year, next_day.month, next_day.day, 0, 5, 0, tzinfo=LA_TZ)
+
+
+@contextmanager
+def keep_awake() -> Iterator[None]:
+    """Keep Windows awake while running/waiting, always restoring previous state."""
+    if sys.platform != "win32":
+        yield
+        return
+
+    set_state = ctypes.windll.kernel32.SetThreadExecutionState
+    set_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+    try:
+        yield
+    finally:
+        set_state(ES_CONTINUOUS)
+
+
+def _extract_agy_text(payload: dict[str, Any]) -> str:
+    """Extract the human-readable text field from an agy JSON response."""
+    for key in ("result", "response", "output", "text", "message"):
+        val = payload.get(key)
+        if isinstance(val, str):
+            return val
+    return json.dumps(payload, indent=2)
+
+
+def _parse_json_object(raw: str) -> dict[str, Any] | None:
+    """Parse a JSON object from raw text, tolerating surrounding markdown fences."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+        if not match:
+            return None
+        try:
+            obj = json.loads(match.group(0))
+            return obj if isinstance(obj, dict) else None
+        except json.JSONDecodeError:
+            return None
+
+
+def parse_agy_response(stdout: str, stderr: str) -> tuple[dict[str, Any], str]:
+    """Parse `agy --output-format json` stdout and validate status == 'SUCCESS'."""
+    payload = _parse_json_object(stdout)
+    if payload is None:
+        raise LoopError(
+            f"agy did not return valid JSON.\nstdout: {stdout[:500]}\nstderr: {stderr[:500]}",
+            "Inspect agy output and rerun when ready.",
+        )
+    status = payload.get("status")
+    if status != "SUCCESS":
+        raise LoopError(
+            f"agy returned status {status!r} (expected 'SUCCESS').",
+            "Check agy stderr above, resolve the issue, and rerun.",
+        )
+    return payload, _extract_agy_text(payload)
+
+
+def parse_learn_json(text: str) -> dict[str, str]:
+    """Extract question, answer, and explanation from agy's LEARN response."""
+    obj = _parse_json_object(text)
+    if obj is None:
+        raise LoopError(
+            "LEARN response from agy was not valid JSON with question/answer/explanation.",
+            "Rerun the job after checking results/loop/NAME/learn_response.txt.",
+        )
+    for key in ("question", "answer", "explanation"):
+        if not isinstance(obj.get(key), str) or not obj[key].strip():
+            raise LoopError(
+                f"LEARN JSON is missing non-empty '{key}'.",
+                "Rerun the job after checking results/loop/NAME/learn_response.txt.",
+            )
+    return {
+        "question": obj["question"].strip(),
+        "answer": obj["answer"].strip(),
+        "explanation": obj["explanation"].strip(),
+    }
+
+
+def extract_eval_tables(output: str) -> str:
+    """Extract summary tables printed by evals.run (sections starting with '=== ')."""
+    idx = output.find("=== ")
+    if idx == -1:
+        return output.strip()
+    return output[idx:].strip()
+
+
+def append_learning_entry(
+    learning_path: Path,
+    *,
+    date_str: str,
+    title: str,
+    prediction: str,
+    question: str,
+    user_answer: str,
+    explanation: str,
+) -> None:
+    """Append a structured learning entry to docs/LEARNING.md."""
+    learning_path.parent.mkdir(parents=True, exist_ok=True)
+    entry = (
+        f"\n## {date_str} — {title}\n\n"
+        f"- **Prediction:** {prediction}\n"
+        f"- **Question:** {question}\n"
+        f"- **My answer:** {user_answer}\n"
+        f"- **Explanation:** {explanation}\n"
+    )
+    with learning_path.open("a", encoding="utf-8") as fh:
+        fh.write(entry)
+
+
+def _default_run(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    stdin_devnull: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL if stdin_devnull else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+
+def _default_stream(cmd: list[str], *, cwd: Path, print_fn: Callable[[str], None]) -> tuple[int, str]:
+    """Run a command, streaming combined stdout/stderr live and returning (code, text)."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    chunks: list[str] = []
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print_fn(line.rstrip("\r\n"))
+        chunks.append(line)
+    rc = proc.wait()
+    return rc, "".join(chunks)
+
+
+def _require_clean_and_main(
+    run_fn: Callable[..., subprocess.CompletedProcess[str]],
+    repo_root: Path,
+) -> None:
+    status = run_fn(["git", "status", "--porcelain"], cwd=repo_root)
+    if status.returncode != 0:
+        raise LoopError(
+            f"git status failed: {status.stderr.strip()}",
+            "Check that this folder is a valid git repository and rerun.",
+        )
+    if status.stdout.strip():
+        raise LoopError(
+            "Git working tree is not clean.",
+            "Commit or clean up your local changes, then rerun.",
+        )
+
+    branch = run_fn(["git", "branch", "--show-current"], cwd=repo_root)
+    if branch.returncode != 0:
+        raise LoopError(
+            f"git branch failed: {branch.stderr.strip()}",
+            "Check your git branch and rerun.",
+        )
+    current = branch.stdout.strip()
+    if current != "main":
+        raise LoopError(
+            f"Current branch is '{current}', expected 'main'.",
+            "Switch to the 'main' branch and rerun.",
+        )
+
+
+def _call_agy(
+    agy_path: str,
+    *,
+    mode: str,
+    prompt_file: Path,
+    run_fn: Callable[..., subprocess.CompletedProcess[str]],
+    repo_root: Path,
+    print_fn: Callable[[str], None],
+) -> tuple[dict[str, Any], str]:
+    short_prompt = f"Read {prompt_file.as_posix()} and follow the instructions inside."
+    cmd = [
+        agy_path,
+        "--mode",
+        mode,
+        "--output-format",
+        "json",
+        "--print-timeout",
+        AGY_PRINT_TIMEOUT,
+        "-p",
+        short_prompt,
+    ]
+    res = run_fn(cmd, cwd=repo_root, stdin_devnull=True)
+    if res.stderr:
+        print_fn(res.stderr.rstrip("\r\n"))
+    if res.returncode != 0:
+        raise LoopError(
+            f"agy exited with code {res.returncode}.",
+            "Inspect agy stderr above, fix the problem, and rerun.",
+        )
+    return parse_agy_response(res.stdout, res.stderr)
+
+
+def _check_build_changes(
+    run_fn: Callable[..., subprocess.CompletedProcess[str]],
+    repo_root: Path,
+    head_before: str,
+    allowed_files: list[str],
+) -> list[str]:
+    head_res = run_fn(["git", "rev-parse", "HEAD"], cwd=repo_root)
+    if head_res.returncode != 0:
+        raise LoopError(
+            f"git rev-parse HEAD failed: {head_res.stderr.strip()}",
+            "Check git state and rerun.",
+        )
+    if head_res.stdout.strip() != head_before:
+        raise LoopError(
+            f"HEAD moved during build (was {head_before}, now {head_res.stdout.strip()}).",
+            "Do not let agy commit or change HEAD; inspect git log and fix manually.",
+        )
+
+    status_res = run_fn(["git", "status", "--porcelain"], cwd=repo_root)
+    if status_res.returncode != 0:
+        raise LoopError(
+            f"git status failed: {status_res.stderr.strip()}",
+            "Check git state and rerun.",
+        )
+    changed = parse_porcelain_paths(status_res.stdout)
+    if not changed:
+        raise LoopError(
+            "Build made no file changes.",
+            "Review the job prompt and plan, then rerun.",
+        )
+
+    disallowed = [p for p in changed if not is_path_allowed(p, allowed_files)]
+    if disallowed:
+        raise LoopError(
+            f"Changed or new file(s) outside allowed 'files': {', '.join(disallowed)}.",
+            "Revert or move those edits manually (this script never deletes or resets your work), then rerun.",
+        )
+    return sorted(dict.fromkeys(changed))
+
+
+def _collect_full_diff(
+    run_fn: Callable[..., subprocess.CompletedProcess[str]],
+    repo_root: Path,
+) -> str:
+    diff_res = run_fn(["git", "diff"], cwd=repo_root)
+    status_res = run_fn(["git", "status", "--porcelain"], cwd=repo_root)
+    parts: list[str] = []
+    if diff_res.stdout.strip():
+        parts.append(diff_res.stdout.rstrip("\n"))
+    for rel in parse_untracked_paths(status_res.stdout):
+        full = repo_root / rel
+        if full.is_file():
+            content = full.read_text(encoding="utf-8", errors="replace")
+            parts.append(f"=== New file: {rel} ===\n{content.rstrip()}")
+    return "\n\n".join(parts)
+
+
+def run_loop(
+    job: Job,
+    *,
+    evals_only: bool = False,
+    repo_root: Path = PROJECT_ROOT,
+    input_fn: Callable[[str], str] = input,
+    print_fn: Callable[[str], None] = print,
+    now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    sleep_fn: Callable[[float], None] = time.sleep,
+    which_fn: Callable[[str], str | None] = shutil.which,
+    run_fn: Callable[..., subprocess.CompletedProcess[str]] = _default_run,
+    stream_fn: Callable[[list[str], Path, Callable[[str], None]], tuple[int, str]] | None = None,
+    keep_awake_fn: Callable[[], Any] = keep_awake,
+) -> int:
+    """Execute the full loop (or steps 6-7 when evals_only or job.body is empty)."""
+    loop_dir = repo_root / "results" / "loop" / job.name
+    loop_dir.mkdir(parents=True, exist_ok=True)
+
+    skip_to_evals = evals_only or not job.body.strip()
+    pytest_result = "skipped"
+
+    if stream_fn is None:
+        stream_fn = lambda cmd, cwd, pf: _default_stream(cmd, cwd=cwd, print_fn=pf)
+
+    try:
+        if not skip_to_evals:
+            # --- Step 1: CHECK ---
+            _require_clean_and_main(run_fn, repo_root)
+            agy_path = which_fn("agy")
+            if not agy_path:
+                raise LoopError(
+                    "'agy' CLI was not found on PATH.",
+                    "Install agy or add it to PATH, then rerun.",
+                )
+            usage_res = run_fn([agy_path, "usage"], cwd=repo_root, stdin_devnull=True)
+            if usage_res.returncode == 0 and usage_res.stdout.strip():
+                print_fn(usage_res.stdout.strip())
+            elif usage_res.stderr.strip():
+                print_fn(usage_res.stderr.strip())
+
+            # --- Steps 2 & 3: PLAN + PREDICT ---
+            feedback = ""
+            prediction = ""
+            plan_text = ""
+            while True:
+                plan_prompt_path = loop_dir / "plan_prompt.md"
+                feedback_block = f"\n\n## User Feedback on Previous Plan\n{feedback}\n" if feedback else ""
+                plan_prompt_path.write_text(
+                    "Read the job below and explain in simple English:\n"
+                    "1. What you will change.\n"
+                    "2. Which files you will change.\n"
+                    "3. One trade-off.\n\n"
+                    "Do NOT edit any files.\n\n"
+                    f"## Job: {job.title}\n"
+                    f"Allowed files: {', '.join(job.files)}\n\n"
+                    f"{job.body}\n"
+                    f"{feedback_block}",
+                    encoding="utf-8",
+                )
+                _, plan_text = _call_agy(
+                    agy_path,
+                    mode="plan",
+                    prompt_file=plan_prompt_path,
+                    run_fn=run_fn,
+                    repo_root=repo_root,
+                    print_fn=print_fn,
+                )
+                (loop_dir / "plan.md").write_text(plan_text, encoding="utf-8")
+                print_fn("\n=== PLAN ===\n" + plan_text + "\n")
+
+                status_after_plan = run_fn(["git", "status", "--porcelain"], cwd=repo_root)
+                if status_after_plan.stdout.strip():
+                    raise LoopError(
+                        "Files were modified during PLAN mode.",
+                        "Inspect git status and revert unwanted changes before rerunning.",
+                    )
+
+                if not prediction:
+                    while not prediction:
+                        ans = input_fn("What result do you expect and why? ").strip()
+                        if ans:
+                            prediction = ans
+                        else:
+                            print_fn("Please enter a non-empty prediction.")
+
+                choice = ""
+                while choice not in {"go", "change", "stop"}:
+                    choice = input_fn("Choose next step (go / change / stop): ").strip().lower()
+                if choice == "stop":
+                    raise LoopError(
+                        "Stopped by user after PLAN/PREDICT.",
+                        "Edit the job file if needed and rerun when ready.",
+                    )
+                if choice == "change":
+                    fb = ""
+                    while not fb:
+                        fb = input_fn("Enter feedback for the revised plan: ").strip()
+                    feedback = fb
+                    continue
+                break
+
+            # --- Step 4: BUILD ---
+            head_before_res = run_fn(["git", "rev-parse", "HEAD"], cwd=repo_root)
+            if head_before_res.returncode != 0:
+                raise LoopError(
+                    f"git rev-parse HEAD failed: {head_before_res.stderr.strip()}",
+                    "Check git state and rerun.",
+                )
+            head_before = head_before_res.stdout.strip()
+
+            build_prompt_path = loop_dir / "build_prompt.md"
+            build_prompt_path.write_text(
+                f"Implement the job below following the approved plan.\n"
+                f"Only edit files inside: {', '.join(job.files)}\n"
+                f"Do NOT run git or pytest.\n\n"
+                f"## Job: {job.title}\n{job.body}\n\n"
+                f"## Approved Plan\n{plan_text}\n",
+                encoding="utf-8",
+            )
+            _call_agy(
+                agy_path,
+                mode="accept-edits",
+                prompt_file=build_prompt_path,
+                run_fn=run_fn,
+                repo_root=repo_root,
+                print_fn=print_fn,
+            )
+            changed_files = _check_build_changes(run_fn, repo_root, head_before, job.files)
+
+            pytest_res = run_fn([sys.executable, "-m", "pytest"], cwd=repo_root)
+            pytest_out = (pytest_res.stdout or "") + (pytest_res.stderr or "")
+            (loop_dir / "pytest.txt").write_text(pytest_out, encoding="utf-8")
+            print_fn(pytest_out.rstrip("\r\n"))
+
+            if pytest_res.returncode != 0:
+                fix_prompt_path = loop_dir / "fix_prompt.md"
+                fix_prompt_path.write_text(
+                    "pytest failed after your changes. Fix the failure once.\n"
+                    f"Only edit files inside: {', '.join(job.files)}\n"
+                    "Do NOT run git or pytest.\n\n"
+                    f"## pytest output\n{pytest_out}\n",
+                    encoding="utf-8",
+                )
+                _call_agy(
+                    agy_path,
+                    mode="accept-edits",
+                    prompt_file=fix_prompt_path,
+                    run_fn=run_fn,
+                    repo_root=repo_root,
+                    print_fn=print_fn,
+                )
+                changed_files = _check_build_changes(run_fn, repo_root, head_before, job.files)
+
+                pytest_res = run_fn([sys.executable, "-m", "pytest"], cwd=repo_root)
+                pytest_out = (pytest_res.stdout or "") + (pytest_res.stderr or "")
+                (loop_dir / "pytest_retry.txt").write_text(pytest_out, encoding="utf-8")
+                print_fn(pytest_out.rstrip("\r\n"))
+                if pytest_res.returncode != 0:
+                    raise LoopError(
+                        "pytest still failed after one fix attempt.",
+                        "Inspect results/loop/" + job.name + "/pytest_retry.txt and fix manually.",
+                    )
+                pytest_result = "passed (after 1 fix)"
+            else:
+                pytest_result = "passed"
+
+            # --- Step 5: LEARN ---
+            diff_text = _collect_full_diff(run_fn, repo_root)
+            diff_path = loop_dir / "diff.txt"
+            diff_path.write_text(diff_text, encoding="utf-8")
+            print_fn("\n=== DIFF ===\n" + diff_text + "\n")
+
+            learn_prompt_path = loop_dir / "learn_prompt.md"
+            learn_prompt_path.write_text(
+                f"Read the diff in {diff_path.as_posix()} and return ONLY a JSON object with keys "
+                '"question", "answer", and "explanation" about one design choice in it.\n'
+                "Do NOT edit any files.\n",
+                encoding="utf-8",
+            )
+            _, learn_raw = _call_agy(
+                agy_path,
+                mode="plan",
+                prompt_file=learn_prompt_path,
+                run_fn=run_fn,
+                repo_root=repo_root,
+                print_fn=print_fn,
+            )
+            (loop_dir / "learn_response.txt").write_text(learn_raw, encoding="utf-8")
+            quiz = parse_learn_json(learn_raw)
+
+            print_fn("\n=== LEARN ===\n" + quiz["question"])
+            user_answer = input_fn("Your answer: ").strip()
+            print_fn(f"\nAnswer: {quiz['answer']}\nExplanation: {quiz['explanation']}\n")
+
+            date_str = now_fn().astimezone().strftime("%Y-%m-%d")
+            append_learning_entry(
+                repo_root / "docs" / "LEARNING.md",
+                date_str=date_str,
+                title=job.title,
+                prediction=prediction,
+                question=quiz["question"],
+                user_answer=user_answer,
+                explanation=quiz["explanation"],
+            )
+
+            confirm = input_fn(f"Commit {len(changed_files)} file(s) with message {job.commit_message!r}? (yes/no): ").strip().lower()
+            if confirm != "yes":
+                raise LoopError(
+                    "Commit skipped because user did not answer 'yes'.",
+                    "Review your changes and commit manually when ready.",
+                )
+
+            add_res = run_fn(["git", "add", "--", *changed_files], cwd=repo_root)
+            if add_res.returncode != 0:
+                raise LoopError(
+                    f"git add failed: {add_res.stderr.strip()}",
+                    "Inspect git status and commit manually.",
+                )
+            commit_res = run_fn(["git", "commit", "-m", job.commit_message], cwd=repo_root)
+            if commit_res.returncode != 0:
+                raise LoopError(
+                    f"git commit failed: {commit_res.stderr.strip()}",
+                    "Inspect git status and commit manually.",
+                )
+
+        # --- Step 6: EVALS ---
+        eval_tables: list[str] = []
+        out_csvs: list[str] = []
+        with keep_awake_fn():
+            for idx, entry in enumerate(job.evals, start=1):
+                for out_path in extract_arg_values(entry, "--out"):
+                    if out_path not in out_csvs:
+                        out_csvs.append(out_path)
+
+                cmd = [sys.executable, "-m", "evals.run", *entry]
+                waits = 0
+                while True:
+                    rc, output = stream_fn(cmd, repo_root, print_fn)
+                    log_path = loop_dir / f"eval_{idx}.txt"
+                    log_path.write_text(output, encoding="utf-8")
+
+                    if rc == 0:
+                        eval_tables.append(f"### Eval {idx}: `{' '.join(entry)}`\n\n```\n{extract_eval_tables(output)}\n```")
+                        break
+                    if rc == 3:
+                        if not all_models_are_gemini(entry):
+                            raise LoopError(
+                                f"Eval {idx} stopped due to DailyLimitError (exit 3) for non-Gemini model(s).",
+                                "Wait for provider quota reset and rerun with --evals-only.",
+                            )
+                        if waits >= MAX_LIMIT_WAITS:
+                            raise LoopError(
+                                f"Eval {idx} hit DailyLimitError after {MAX_LIMIT_WAITS} waits.",
+                                "Rerun later with --evals-only once quota is available.",
+                            )
+                        now = now_fn()
+                        target_la = next_la_midnight_plus_5(now)
+                        wait_s = max(0.0, (target_la - now.astimezone(timezone.utc)).total_seconds())
+                        restart_local = target_la.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+                        print_fn(
+                            f"[daily_limit] Waiting until {restart_local} "
+                            f"({wait_s:.0f}s) before retry {waits + 1}/{MAX_LIMIT_WAITS}..."
+                        )
+                        sleep_fn(wait_s)
+                        waits += 1
+                        continue
+                    raise LoopError(
+                        f"Eval {idx} failed with exit code {rc}.",
+                        f"Inspect {log_path.as_posix()} and rerun with --evals-only after fixing.",
+                    )
+
+        # --- Step 7: REPORT ---
+        compare_outputs: list[str] = []
+        for idx, entry in enumerate(job.compare, start=1):
+            cmd = [sys.executable, str(repo_root / "scripts" / "compare.py"), *entry]
+            cmp_res = run_fn(cmd, cwd=repo_root)
+            cmp_text = (cmp_res.stdout or "") + (cmp_res.stderr or "")
+            if cmp_res.returncode != 0:
+                raise LoopError(
+                    f"Compare {idx} failed with exit code {cmp_res.returncode}: {cmp_text.strip()}",
+                    "Check the compare arguments and CSV files, then rerun.",
+                )
+            print_fn(cmp_text.rstrip("\r\n"))
+            compare_outputs.append(f"### Compare {idx}: `{' '.join(entry)}`\n\n```\n{cmp_text.strip()}\n```")
+
+        commit_res = run_fn(["git", "rev-parse", "--short", "HEAD"], cwd=repo_root)
+        commit_hash = commit_res.stdout.strip() if commit_res.returncode == 0 else "unknown"
+
+        report_rel = f"results/reports/{job.name}.md"
+        report_path = repo_root / report_rel
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        sections = [
+            f"# {job.title}",
+            "",
+            f"- **Commit:** `{commit_hash}`",
+            f"- **pytest:** {pytest_result}",
+            "",
+            "## Eval Tables",
+            "",
+            "\n\n".join(eval_tables) if eval_tables else "(none)",
+            "",
+            "## Compare Output",
+            "",
+            "\n\n".join(compare_outputs) if compare_outputs else "(none)",
+            "",
+        ]
+        report_path.write_text("\n".join(sections), encoding="utf-8")
+
+        to_add = [report_rel, *out_csvs]
+        add_res = run_fn(["git", "add", "--", *to_add], cwd=repo_root)
+        if add_res.returncode != 0:
+            raise LoopError(
+                f"git add for report failed: {add_res.stderr.strip()}",
+                "Inspect git status and commit the report and CSVs manually.",
+            )
+        commit_msg = f"Add {job.name} results"
+        commit_res = run_fn(["git", "commit", "-m", commit_msg], cwd=repo_root)
+        if commit_res.returncode != 0:
+            raise LoopError(
+                f"git commit for report failed: {commit_res.stderr.strip()}",
+                "Inspect git status and commit the report and CSVs manually.",
+            )
+
+        push_res = run_fn(["git", "push"], cwd=repo_root)
+        if push_res.returncode != 0:
+            print_fn(
+                f"Warning: git push failed (exit {push_res.returncode}): {push_res.stderr.strip()}\n"
+                "Your commit is saved locally. Push manually when ready."
+            )
+        return 0
+    except LoopError as exc:
+        print_fn(f"Stopped: {exc.reason}\nNext step: {exc.next_step}")
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint."""
+    parser = argparse.ArgumentParser(description="Run a job through check, plan, predict, build, learn, evals, and report.")
+    parser.add_argument("job", type=Path, help="Path to jobs/NAME.md")
+    parser.add_argument("--evals-only", action="store_true", help="Skip steps 1-5 and run evals + report only.")
+    args = parser.parse_args(argv)
+    try:
+        job = parse_job_file(args.job)
+    except LoopError as exc:
+        print(f"Stopped: {exc.reason}\nNext step: {exc.next_step}", file=sys.stderr)
+        return 1
+    return run_loop(job, evals_only=args.evals_only)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

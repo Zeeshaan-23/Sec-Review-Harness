@@ -387,6 +387,7 @@ def run_eval(
     max_steps: int = 20,
     max_tokens: int = 60000,
     traces_dir: Path | None = None,
+    _exit_status: dict[str, int] | None = None,
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Run all selected task x model x trial combinations, appending CSV rows as each finishes."""
     if variant not in VARIANTS:
@@ -445,6 +446,8 @@ def run_eval(
 
     factory = client_factory or (lambda p, t: get_client(p, trial=t))
     skipped_providers: set[str] = set()
+    no_key_skipped = False
+    hit_daily_limit = False
     failed_runs: list[str] = []
     interrupted = False
 
@@ -462,6 +465,7 @@ def run_eval(
                 if client is None:
                     print(f"Skipping provider '{provider_name}': no client/API key configured.")
                     skipped_providers.add(provider_name)
+                    no_key_skipped = True
                     break
 
                 for task in selected_tasks:
@@ -505,6 +509,7 @@ def run_eval(
                             f"Resume later with the same command (already completed rows in {out_csv} will be skipped)."
                         )
                         skipped_providers.add(provider_name)
+                        hit_daily_limit = True
                         break
                     except Exception as exc:
                         if _is_request_too_large_error(exc):
@@ -599,6 +604,16 @@ def run_eval(
     if interrupted:
         print(f"\nResume later with the same command; completed rows are saved in {out_csv}.")
 
+    if _exit_status is not None:
+        if interrupted:
+            _exit_status["code"] = 130
+        elif hit_daily_limit:
+            _exit_status["code"] = 3
+        elif failed_runs or no_key_skipped:
+            _exit_status["code"] = 4
+        else:
+            _exit_status["code"] = 0
+
     return final_rows, failed_runs
 
 
@@ -640,6 +655,7 @@ def main(argv: list[str] | None = None) -> int:
     task_ids = [t.strip() for t in args.tasks.split(",") if t.strip()] or None
     out_csv = Path(args.out)
 
+    exit_status: dict[str, int] = {}
     run_eval(
         split=args.split,
         models=models,
@@ -649,8 +665,9 @@ def main(argv: list[str] | None = None) -> int:
         out_csv=out_csv,
         max_steps=args.max_steps,
         max_tokens=args.max_tokens,
+        _exit_status=exit_status,
     )
-    return 0
+    return exit_status.get("code", 0)
 
 
 if __name__ == "__main__":

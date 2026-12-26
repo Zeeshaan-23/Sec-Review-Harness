@@ -51,7 +51,7 @@ class _ScriptedClient(LLMClient):
     ) -> LLMResponse:
         self.calls += 1
         item = self._responses.pop(0)
-        if isinstance(item, Exception):
+        if isinstance(item, BaseException):
             raise item
         return item
 
@@ -492,3 +492,68 @@ def test_summary_never_pools_two_apps() -> None:
         for n in (1, 2):
             assert f"=== {label} ({kind}{n}) on app{n} ===" in table
     assert "0.500" not in table
+
+
+def test_main_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import evals.run as run_mod
+
+    repo = _make_eval_repo(tmp_path)
+    orig_run_eval = run_mod.run_eval
+    monkeypatch.setattr(
+        run_mod,
+        "run_eval",
+        lambda **kwargs: orig_run_eval(**{**kwargs, "repo_root": repo, "traces_dir": tmp_path / "traces"}),
+    )
+
+    def _run_case(name: str, factory, models: str = "gemini-lite", tasks: str = "T1") -> int:
+        out_csv = tmp_path / f"{name}.csv"
+        monkeypatch.setattr(run_mod, "get_client", factory)
+        return main(
+            ["--split", "dev", "--models", models, "--trials", "1", "--variant", "V2", "--tasks", tasks, "--out", str(out_csv)]
+        )
+
+    # 0 = every requested run has a row
+    rc0 = _run_case(
+        "ok",
+        lambda p, trial=1: _ScriptedClient(
+            provider=p, model=PROVIDERS[p]["model"], trial=trial, responses=[_submit_resp([])]
+        ),
+    )
+    assert rc0 == 0
+
+    # 3 = stopped by DailyLimitError (wins over 4)
+    def limit_and_nokey(p: str, trial: int = 1):
+        if p == "groq":
+            return None
+        return _ScriptedClient(
+            provider=p, model=PROVIDERS[p]["model"], trial=trial, responses=[DailyLimitError("daily quota")]
+        )
+
+    assert _run_case("limit", limit_and_nokey, models="gemini-lite,groq") == 3
+
+    # 4 = provider skipped (no key)
+    assert _run_case("nokey", lambda p, trial=1: None) == 4
+
+    # 4 = some runs failed
+    assert (
+        _run_case(
+            "fail",
+            lambda p, trial=1: _ScriptedClient(
+                provider=p, model=PROVIDERS[p]["model"], trial=trial, responses=[RuntimeError("boom")]
+            ),
+        )
+        == 4
+    )
+
+    # 130 = interrupted with Ctrl+C (wins over 3 and 4)
+    def ctrlc_after_limit(p: str, trial: int = 1):
+        if p == "gemini-lite":
+            return _ScriptedClient(
+                provider=p, model=PROVIDERS[p]["model"], trial=trial, responses=[DailyLimitError("daily quota")]
+            )
+        return _ScriptedClient(
+            provider=p, model=PROVIDERS[p]["model"], trial=trial, responses=[KeyboardInterrupt()]
+        )
+
+    assert _run_case("ctrlc", ctrlc_after_limit, models="gemini-lite,groq") == 130
+
