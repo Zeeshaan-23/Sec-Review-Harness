@@ -131,6 +131,8 @@ def run_raw_split(
     task: Task,
     client: LLMClient,
     config: AgentConfig | None = None,
+    *,
+    system_prompt: str = RAW_SYSTEM_PROMPT,
 ) -> RunResult:
     """Run raw split-file baseline (V0S): one no-tool call per reviewable file, then merge."""
     cfg = config or AgentConfig()
@@ -175,7 +177,7 @@ def run_raw_split(
         text = file_path.read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
         messages = [
-            {"role": "system", "content": RAW_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": build_file_user_prompt(rel_posix, lines)},
         ]
 

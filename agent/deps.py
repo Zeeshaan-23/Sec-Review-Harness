@@ -13,8 +13,9 @@ import httpx
 
 from agent.llm import LLMClient
 from agent.loop import AgentConfig, RunResult
+from agent.prompts import CHECKLIST_SYSTEM_PROMPT
 from agent.schema import Finding, Severity, Task, VulnClass
-from agent.split import write_split_summary
+from agent.split import merge_findings, write_split_summary
 from agent.tools import Sandbox, _iter_scoped_files
 from agent.verify import verify
 from evals.baselines import run_raw_split
@@ -475,15 +476,16 @@ def check_scoped_dependencies(
     )
 
 
-def run_v4a(
+def _run_v4(
     task: Task,
     client: LLMClient,
     config: AgentConfig | None = None,
     *,
+    second_pass: bool,
     snapshot_path: Path | None = None,
     http_client: httpx.Client | None = None,
 ) -> RunResult:
-    """Run variant V4A: exact V0S followed by deterministic OSV dependency checking."""
+    """Shared runner for V4A (single pass + OSV) and V4B (two passes + merge + OSV)."""
     cfg = config or AgentConfig()
     repo_root = (
         Path(cfg.repo_root).resolve()
@@ -495,7 +497,46 @@ def run_v4a(
         target_path = repo_root / target_path
     sandbox = Sandbox(target_path, scope=task.scope)
 
-    v0s_res = run_raw_split(task, client, cfg)
+    pass1_res = run_raw_split(task, client, cfg)
+    model_findings = list(pass1_res.findings)
+    finding_sources: dict[int, str] = {id(f): "pass1" for f in model_findings}
+
+    stop_reason = pass1_res.stop_reason
+    total_steps = pass1_res.steps
+    total_tokens = pass1_res.tokens
+    total_latency_s = pass1_res.latency_s
+    total_cost = pass1_res.cost
+
+    if second_pass:
+        pass2_cfg = AgentConfig(
+            max_steps=cfg.max_steps,
+            max_tokens_total=cfg.max_tokens_total,
+            final_answer_ratio=cfg.final_answer_ratio,
+            repeat_window=cfg.repeat_window,
+            temperature=cfg.temperature,
+            use_verifier=cfg.use_verifier,
+            repo_root=repo_root,
+            traces_dir=pass1_res.trace_path,
+            run_id="pass2",
+        )
+        pass2_res = run_raw_split(
+            task,
+            client,
+            pass2_cfg,
+            system_prompt=CHECKLIST_SYSTEM_PROMPT,
+        )
+        before_len = len(model_findings)
+        merge_findings(model_findings, pass2_res.findings)
+        for finding in model_findings[before_len:]:
+            finding_sources[id(finding)] = "pass2"
+
+        total_steps += pass2_res.steps
+        total_tokens += pass2_res.tokens
+        total_latency_s += pass2_res.latency_s
+        total_cost += pass2_res.cost
+        if pass2_res.stop_reason != "submitted":
+            stop_reason = "partial"
+
     dep_res = check_scoped_dependencies(
         sandbox,
         snapshot_path=snapshot_path,
@@ -505,7 +546,7 @@ def run_v4a(
     kept_model_findings: list[Finding] = []
     dropped_model_findings: list[dict[str, Any]] = []
 
-    for finding in v0s_res.findings:
+    for finding in model_findings:
         if finding.vuln_class != VulnClass.VULNERABLE_DEPENDENCY:
             kept_model_findings.append(finding)
             continue
@@ -544,25 +585,38 @@ def run_v4a(
         "dropped_model_findings": dropped_model_findings,
         "osv_findings_count": len(dep_res.findings),
     }
-    (v0s_res.trace_path / "deps_check.json").write_text(
+    (pass1_res.trace_path / "deps_check.json").write_text(
         json.dumps(deps_trace, indent=2),
         encoding="utf-8",
     )
 
-    summary_path = v0s_res.trace_path / "summary.json"
+    if second_pass:
+        sources_trace = [
+            {
+                "source": finding_sources.get(id(f), "osv"),
+                "finding": f.model_dump(),
+            }
+            for f in final_findings
+        ]
+        (pass1_res.trace_path / "finding_sources.json").write_text(
+            json.dumps(sources_trace, indent=2),
+            encoding="utf-8",
+        )
+
+    summary_path = pass1_res.trace_path / "summary.json"
     if summary_path.is_file():
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
         write_split_summary(
-            v0s_res.trace_path,
+            pass1_res.trace_path,
             run_id=summary["run_id"],
             task_id=summary["task"],
-            stop_reason=v0s_res.stop_reason,
+            stop_reason=stop_reason,
             file_summaries=summary["files"],
             unreviewed_files=summary["unreviewed_files"],
-            total_steps=v0s_res.steps,
-            total_tokens=v0s_res.tokens,
-            total_latency_s=v0s_res.latency_s,
-            total_cost=v0s_res.cost,
+            total_steps=total_steps,
+            total_tokens=total_tokens,
+            total_latency_s=total_latency_s,
+            total_cost=total_cost,
             findings_count=len(final_findings),
             total_fabricated=fabricated_count,
             fabrication_rate=fabrication_rate,
@@ -570,12 +624,50 @@ def run_v4a(
 
     return RunResult(
         findings=final_findings,
-        stop_reason=v0s_res.stop_reason,
-        steps=v0s_res.steps,
-        tokens=v0s_res.tokens,
-        latency_s=v0s_res.latency_s,
-        cost=v0s_res.cost,
+        stop_reason=stop_reason,
+        steps=total_steps,
+        tokens=total_tokens,
+        latency_s=total_latency_s,
+        cost=total_cost,
         fabricated_count=fabricated_count,
         fabrication_rate=fabrication_rate,
-        trace_path=v0s_res.trace_path,
+        trace_path=pass1_res.trace_path,
+    )
+
+
+def run_v4a(
+    task: Task,
+    client: LLMClient,
+    config: AgentConfig | None = None,
+    *,
+    snapshot_path: Path | None = None,
+    http_client: httpx.Client | None = None,
+) -> RunResult:
+    """Run variant V4A: exact V0S followed by deterministic OSV dependency checking."""
+    return _run_v4(
+        task,
+        client,
+        config,
+        second_pass=False,
+        snapshot_path=snapshot_path,
+        http_client=http_client,
+    )
+
+
+def run_v4b(
+    task: Task,
+    client: LLMClient,
+    config: AgentConfig | None = None,
+    *,
+    snapshot_path: Path | None = None,
+    http_client: httpx.Client | None = None,
+) -> RunResult:
+    """Run variant V4B: V0S pass 1, checklist pass 2, merge, then OSV dependency check."""
+    return _run_v4(
+        task,
+        client,
+        config,
+        second_pass=True,
+        snapshot_path=snapshot_path,
+        http_client=http_client,
     )

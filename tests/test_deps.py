@@ -14,11 +14,14 @@ from agent.deps import (
     OSV_QUERY_URL,
     check_scoped_dependencies,
     run_v4a,
+    run_v4b,
 )
 from agent.llm import LLMClient, LLMResponse, PROVIDERS
 from agent.loop import AgentConfig, RunResult
+from agent.prompts import CHECKLIST_SYSTEM_PROMPT
 from agent.schema import Severity, Task, VulnClass
 from agent.tools import Sandbox
+from evals.baselines import run_raw_split
 import evals.run as eval_run
 
 
@@ -334,3 +337,222 @@ def test_run_py_routes_v4a(tmp_path: Path, monkeypatch) -> None:
         traces_dir=tmp_path / "traces",
     )
     assert called == ["v4a"]
+
+
+def test_run_v4b_pass1_matches_v0s_merges_dedups_and_totals(tmp_path: Path) -> None:
+    repo_root, task, _sandbox = _make_app(tmp_path)
+    (repo_root / "targets" / "app" / "app.js").write_text(
+        "const secret = 'hardcoded';\n"
+        "eval(req.query.code);\n",
+        encoding="utf-8",
+    )
+    snapshot_path = tmp_path / "data" / "osv_snapshot.json"
+    # Reviewable sorted order: app.js, package.json, requirements.txt
+    v0s_client = _FakeLLMClient(
+        [
+            LLMResponse(text="[]", input_tokens=1, output_tokens=1),
+            LLMResponse(text="[]", input_tokens=1, output_tokens=1),
+            LLMResponse(text="[]", input_tokens=1, output_tokens=1),
+        ]
+    )
+    run_raw_split(
+        task,
+        v0s_client,
+        AgentConfig(repo_root=repo_root, traces_dir=tmp_path / "traces", run_id="v0s-ref"),
+    )
+
+    p1_secret = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "const secret = 'hardcoded';",
+        "severity": "high",
+        "explanation": "Pass 1 secret.",
+    }
+    p2_dup_secret = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "const secret = 'hardcoded';",
+        "severity": "critical",
+        "explanation": "Pass 2 duplicate secret (should drop).",
+    }
+    p2_new_eval = {
+        "vuln_class": "code_injection",
+        "file": "app.js",
+        "line_start": 2,
+        "line_end": 2,
+        "evidence": "eval(req.query.code);",
+        "severity": "critical",
+        "explanation": "Pass 2 new code injection.",
+    }
+
+    v4b_client = _FakeLLMClient(
+        [
+            # Pass 1: app.js, package.json, requirements.txt
+            LLMResponse(text=json.dumps([p1_secret]), input_tokens=10, output_tokens=5, latency_s=1.0, cost_usd=0.01),
+            LLMResponse(text="[]", input_tokens=12, output_tokens=3, latency_s=1.1, cost_usd=0.01),
+            LLMResponse(text="[]", input_tokens=8, output_tokens=2, latency_s=0.9, cost_usd=0.01),
+            # Pass 2: app.js, package.json, requirements.txt
+            LLMResponse(
+                text=f"notes here\n```json\n{json.dumps([p2_dup_secret, p2_new_eval])}\n```",
+                input_tokens=20,
+                output_tokens=10,
+                latency_s=2.0,
+                cost_usd=0.02,
+            ),
+            LLMResponse(text="notes\n```json\n[]\n```", input_tokens=15, output_tokens=5, latency_s=1.5, cost_usd=0.02),
+            LLMResponse(text="notes\n```json\n[]\n```", input_tokens=14, output_tokens=6, latency_s=1.5, cost_usd=0.02),
+        ]
+    )
+    osv = _mock_osv_client(
+        {
+            ("npm", "lodash", "4.17.15", None): (
+                200,
+                {"vulns": [{"id": "GHSA-LODASH", "database_specific": {"severity": "HIGH"}}]},
+            ),
+            ("npm", "safe-pkg", "1.0.0", None): (200, {}),
+            ("npm", "no-sev", "0.1.0", None): (200, {}),
+            ("PyPI", "requests", "2.19.1", None): (200, {}),
+        }
+    )
+
+    result = run_v4b(
+        task,
+        v4b_client,
+        AgentConfig(repo_root=repo_root, traces_dir=tmp_path / "traces", run_id="v4b-test"),
+        snapshot_path=snapshot_path,
+        http_client=osv,
+    )
+
+    # Pass 1 requests are identical to V0S.
+    assert len(v4b_client.calls) == 6
+    assert v4b_client.calls[:3] == v0s_client.calls
+
+    # Pass 2 uses CHECKLIST_SYSTEM_PROMPT, same user message, no tools, and does not mention pass 1 findings.
+    for (p1_msgs, _p1_tools, _p1_temp), (p2_msgs, p2_tools, p2_temp) in zip(
+        v4b_client.calls[:3], v4b_client.calls[3:]
+    ):
+        assert p2_tools is None
+        assert p2_temp == 0.0
+        assert p2_msgs[0] == {"role": "system", "content": CHECKLIST_SYSTEM_PROMPT}
+        assert p2_msgs[1] == p1_msgs[1]
+        assert "Pass 1 secret." not in json.dumps(p2_msgs)
+
+    # Final findings: pass 1 secret (pass 2 dup dropped) + pass 2 eval + OSV lodash.
+    assert result.stop_reason == "submitted"
+    assert len(result.findings) == 3
+    explanations = [f.explanation for f in result.findings]
+    assert "Pass 1 secret." in explanations
+    assert "Pass 2 new code injection." in explanations
+    assert "Pass 2 duplicate secret (should drop)." not in explanations
+
+    # Totals include both passes.
+    assert result.steps == 6
+    assert result.tokens == (10 + 5 + 12 + 3 + 8 + 2) + (20 + 10 + 15 + 5 + 14 + 6)
+    assert result.latency_s == pytest.approx(8.0)
+    assert result.cost == pytest.approx(0.09)
+
+    # Pass 2 replies saved in trace and finding sources recorded.
+    assert (result.trace_path / "pass2" / "app.js.jsonl").is_file()
+    assert (result.trace_path / "pass2" / "summary.json").is_file()
+    sources = json.loads((result.trace_path / "finding_sources.json").read_text(encoding="utf-8"))
+    assert [s["source"] for s in sources] == ["pass1", "pass2", "osv"]
+    assert sources[0]["finding"]["explanation"] == "Pass 1 secret."
+    assert sources[1]["finding"]["explanation"] == "Pass 2 new code injection."
+    assert sources[2]["finding"]["vuln_class"] == "vulnerable_dependency"
+
+
+def test_run_v4b_pass2_bad_json_keeps_pass1_and_marks_partial(tmp_path: Path) -> None:
+    repo_root, task, _sandbox = _make_app(tmp_path)
+    snapshot_path = tmp_path / "data" / "osv_snapshot.json"
+
+    p1_secret = {
+        "vuln_class": "hardcoded_secret",
+        "file": "app.js",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence": "const secret = 'hardcoded';",
+        "severity": "high",
+        "explanation": "Pass 1 secret.",
+    }
+
+    v4b_client = _FakeLLMClient(
+        [
+            # Pass 1: app.js, package.json, requirements.txt
+            LLMResponse(text=json.dumps([p1_secret]), input_tokens=10, output_tokens=5, latency_s=1.0, cost_usd=0.01),
+            LLMResponse(text="[]", input_tokens=10, output_tokens=5, latency_s=1.0, cost_usd=0.01),
+            LLMResponse(text="[]", input_tokens=10, output_tokens=5, latency_s=1.0, cost_usd=0.01),
+            # Pass 2: bad JSON on app.js, valid on the others
+            LLMResponse(text="not valid json at all", input_tokens=20, output_tokens=5, latency_s=2.0, cost_usd=0.02),
+            LLMResponse(text="```json\n[]\n```", input_tokens=10, output_tokens=5, latency_s=1.0, cost_usd=0.01),
+            LLMResponse(text="```json\n[]\n```", input_tokens=10, output_tokens=5, latency_s=1.0, cost_usd=0.01),
+        ]
+    )
+    osv = _mock_osv_client(
+        {
+            ("npm", "lodash", "4.17.15", None): (200, {}),
+            ("npm", "safe-pkg", "1.0.0", None): (200, {}),
+            ("npm", "no-sev", "0.1.0", None): (200, {}),
+            ("PyPI", "requests", "2.19.1", None): (200, {}),
+        }
+    )
+
+    result = run_v4b(
+        task,
+        v4b_client,
+        AgentConfig(repo_root=repo_root, traces_dir=tmp_path / "traces", run_id="v4b-bad"),
+        snapshot_path=snapshot_path,
+        http_client=osv,
+    )
+
+    assert result.stop_reason == "partial"
+    assert len(result.findings) == 1
+    assert result.findings[0].explanation == "Pass 1 secret."
+    assert result.steps == 6
+    assert result.tokens == 100
+    assert result.latency_s == pytest.approx(7.0)
+    assert result.cost == pytest.approx(0.07)
+
+    pass2_summary = json.loads((result.trace_path / "pass2" / "summary.json").read_text(encoding="utf-8"))
+    assert pass2_summary["stop_reason"] == "partial"
+    assert pass2_summary["files"][0]["stop_reason"] == "bad_json"
+
+
+def test_run_py_routes_v4b(tmp_path: Path, monkeypatch) -> None:
+    repo_root, _task, _sandbox = _make_app(tmp_path)
+    tasks_dev = repo_root / "tasks" / "dev"
+    tasks_dev.mkdir(parents=True)
+    (tasks_dev / "D4B.yaml").write_text(
+        "id: D4B\nsplit: dev\ntarget: targets/app\nscope: []\nground_truth: []\n",
+        encoding="utf-8",
+    )
+
+    called: list[str] = []
+
+    def fake_v4b(task, client, cfg):
+        called.append("v4b")
+        return RunResult(stop_reason="submitted", steps=2, trace_path=tmp_path / "t")
+
+    monkeypatch.setattr(eval_run, "run_v4b", fake_v4b)
+
+    def factory(provider: str, trial: int) -> LLMClient:
+        c = _FakeLLMClient([])
+        c.provider = provider
+        c.model = PROVIDERS[provider]["model"]
+        return c
+
+    eval_run.run_eval(
+        split="dev",
+        models=["groq"],
+        trials=1,
+        variant="V4B",
+        task_ids=["D4B"],
+        out_csv=tmp_path / "V4B.csv",
+        repo_root=repo_root,
+        client_factory=factory,
+        traces_dir=tmp_path / "traces",
+    )
+    assert called == ["v4b"]

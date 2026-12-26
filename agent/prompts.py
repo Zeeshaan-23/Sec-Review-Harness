@@ -100,6 +100,15 @@ Rules:
    `vuln_class`, `file`, `line_start`, `line_end`, `evidence`, `severity` (`low`, `medium`, `high`, or `critical`), `explanation`.
 """
 
+CHECKLIST_SYSTEM_PROMPT: str = f"""You are a security reviewer doing a careful second review of one source file from a web application.
+Work in this order:
+1. List each input in this file that a user could control, and where it ends up.
+2. Go through every vulnerability class below, one at a time. For each, write one short line: "not relevant", "protected by <the exact check you can see>", or "bug at line <number>".
+{_VULN_CLASS_LINES}
+3. A protection counts only if you can see it in this file. If it may be in another file, say so and do not report a bug because of it alone.
+4. After the notes, write one ```json code block with a JSON list of the bugs, or [] if there are none. Use no other code block. Each item has: vuln_class, file, line_start, line_end, evidence (copied exactly from the file), severity (low, medium, high or critical), explanation. Report each separate bug as its own item.
+"""
+
 FILE_SYSTEM_PROMPT: str = f"""You are a security reviewer auditing a single source file from a web application.
 
 Rules:
