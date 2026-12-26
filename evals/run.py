@@ -17,7 +17,7 @@ from agent.llm import DailyLimitError, LLMClient, PROVIDERS, get_client
 from agent.loop import AgentConfig, run_agent
 from agent.schema import Task, load_tasks
 from evals.baselines import run_raw, run_raw_split
-from agent.split import run_split
+from agent.split import SPLIT_LARGE_MAX_TOKENS_TOTAL, run_split
 from evals.score import score
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +29,7 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "V1": {"use_verifier": False},
     "V2": {"use_verifier": True},
     "V3": {"runner": "split"},
+    "V3L": {"runner": "split", "max_tokens_total": SPLIT_LARGE_MAX_TOKENS_TOTAL},
 }
 
 # These variants write the target folder name into the prompt. On a clean task a name
@@ -483,7 +484,11 @@ def run_eval(
                         elif variant_cfg.get("runner") == "raw_split":
                             result = run_raw_split(task, client, cfg)
                         elif variant_cfg.get("runner") == "split":
-                            result = run_split(task, client, cfg)
+                            split_limit = variant_cfg.get("max_tokens_total")
+                            if split_limit is not None:
+                                result = run_split(task, client, cfg, max_tokens_total=int(split_limit))
+                            else:
+                                result = run_split(task, client, cfg)
                         else:
                             result = run_agent(task, client, cfg)
                     except DailyLimitError as exc:

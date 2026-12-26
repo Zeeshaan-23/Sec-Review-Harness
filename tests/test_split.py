@@ -271,3 +271,76 @@ def test_run_py_routes_v3_to_run_split_and_leaves_v2_unchanged(tmp_path: Path, m
             traces_dir=tmp_path / "traces",
         )
         assert called == [expected]
+
+
+def test_v3_stops_at_150k_and_v3l_continues_to_300k_with_same_requests(tmp_path: Path) -> None:
+    repo_root, task = _make_repo(tmp_path)
+    tasks_dev = repo_root / "tasks" / "dev"
+    tasks_dev.mkdir(parents=True)
+    (tasks_dev / "TASK_UNIQUE_999.yaml").write_text(
+        "id: TASK_UNIQUE_999\nsplit: dev\ntarget: targets/app\nscope: []\nground_truth: []\n",
+        encoding="utf-8",
+    )
+
+    def make_client(provider: str, trial: int) -> LLMClient:
+        c = _SplitFakeClient(
+            [
+                # package.json -> reaches 150,000 (V3 stops here; V3L continues)
+                _submit([], tokens_in=149_000, tokens_out=1_000),
+                # routes/a.js -> reaches 300,000 (V3L stops before routes/b.js)
+                _submit([], tokens_in=149_000, tokens_out=1_000),
+            ]
+        )
+        c.provider = provider
+        c.model = PROVIDERS[provider]["model"]
+        return c
+
+    clients: dict[str, _SplitFakeClient] = {}
+
+    def tracked_factory(variant_key: str):
+        def factory(provider: str, trial: int) -> LLMClient:
+            c = make_client(provider, trial)
+            clients[variant_key] = c  # type: ignore[assignment]
+            return c
+        return factory
+
+    eval_run.run_eval(
+        split="dev",
+        models=["groq"],
+        trials=1,
+        variant="V3",
+        task_ids=["TASK_UNIQUE_999"],
+        out_csv=tmp_path / "V3.csv",
+        repo_root=repo_root,
+        client_factory=tracked_factory("V3"),
+        traces_dir=tmp_path / "traces_v3",
+    )
+    eval_run.run_eval(
+        split="dev",
+        models=["groq"],
+        trials=1,
+        variant="V3L",
+        task_ids=["TASK_UNIQUE_999"],
+        out_csv=tmp_path / "V3L.csv",
+        repo_root=repo_root,
+        client_factory=tracked_factory("V3L"),
+        traces_dir=tmp_path / "traces_v3l",
+    )
+
+    v3_summary = json.loads(next((tmp_path / "traces_v3").glob("*/summary.json")).read_text(encoding="utf-8"))
+    v3l_summary = json.loads(next((tmp_path / "traces_v3l").glob("*/summary.json")).read_text(encoding="utf-8"))
+
+    # V3 stops at 150,000 tokens with 2 files unreviewed.
+    assert v3_summary["stop_reason"] == "partial"
+    assert v3_summary["totals"]["tokens"] == 150_000
+    assert [f["file"] for f in v3_summary["files"]] == ["package.json"]
+    assert v3_summary["unreviewed_files"] == ["routes/a.js", "routes/b.js"]
+
+    # V3L continues past 150,000 and stops at 300,000 tokens with 1 file unreviewed.
+    assert v3l_summary["stop_reason"] == "partial"
+    assert v3l_summary["totals"]["tokens"] == 300_000
+    assert [f["file"] for f in v3l_summary["files"]] == ["package.json", "routes/a.js"]
+    assert v3l_summary["unreviewed_files"] == ["routes/b.js"]
+
+    # Identical request messages for the file reviewed by both V3 and V3L.
+    assert clients["V3"].recorded_messages[0] == clients["V3L"].recorded_messages[0]

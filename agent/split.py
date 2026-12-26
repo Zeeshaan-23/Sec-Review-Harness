@@ -17,6 +17,7 @@ from agent.tools import Sandbox, _iter_scoped_files
 PER_FILE_MAX_STEPS = 6
 PER_FILE_MAX_TOKENS = 15000
 SPLIT_MAX_TOKENS_TOTAL = 150000
+SPLIT_LARGE_MAX_TOKENS_TOTAL = 300000
 
 REVIEWABLE_EXTENSIONS = frozenset(
     {
@@ -162,6 +163,7 @@ def run_split(
     task: Task,
     client: LLMClient,
     config: AgentConfig | None = None,
+    max_tokens_total: int = SPLIT_MAX_TOKENS_TOTAL,
 ) -> RunResult:
     """Run variant V3: review each reviewable scoped file in a fresh agent run, then merge."""
     cfg = config or AgentConfig()
@@ -199,7 +201,7 @@ def run_split(
     all_submitted = True
 
     for idx, (rel_posix, file_path) in enumerate(reviewable):
-        if total_tokens >= SPLIT_MAX_TOKENS_TOTAL:
+        if total_tokens >= max_tokens_total:
             unreviewed_files = [rp for rp, _ in reviewable[idx:]]
             all_submitted = False
             break
