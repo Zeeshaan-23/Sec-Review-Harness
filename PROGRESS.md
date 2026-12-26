@@ -87,6 +87,7 @@
 - Added V4A (OSV lookup), V4B (second search with a checklist) and V4C (checker agent). V4B is the best so far: 10 of 12 bugs in every trial on the notes app.
 - Added V4D (second opinion before a deletion). Tested with a fake model only, not scored yet.
 - Built `scripts/loop.py` to automate builds and evals, tried it, and went back to copy and paste. It stays in the repo as an option.
+- Tried V0S, V4A and V4B on Groq gpt-oss-120b, one trial only: 8, 9 and 11 of 12 bugs with 6, 6 and 14 false positives. One trial is not enough to report as a result.
 - All 191 pytest tests passing.
 
 ### Found
