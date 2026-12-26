@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from agent.check import check_findings
 from agent.llm import LLMClient
 from agent.loop import AgentConfig, RunResult
 from agent.prompts import CHECKLIST_SYSTEM_PROMPT
@@ -482,10 +483,11 @@ def _run_v4(
     config: AgentConfig | None = None,
     *,
     second_pass: bool,
+    use_checker: bool = False,
     snapshot_path: Path | None = None,
     http_client: httpx.Client | None = None,
 ) -> RunResult:
-    """Shared runner for V4A (single pass + OSV) and V4B (two passes + merge + OSV)."""
+    """Shared runner for V4A (single pass + OSV), V4B (two passes + OSV), and V4C (+ checker)."""
     cfg = config or AgentConfig()
     repo_root = (
         Path(cfg.repo_root).resolve()
@@ -574,6 +576,26 @@ def _run_v4(
             continue
 
         kept_model_findings.append(finding)
+
+    if use_checker:
+        check_res = check_findings(
+            kept_model_findings,
+            sandbox,
+            client,
+            temperature=cfg.temperature,
+            trace_dir=pass1_res.trace_path / "checks",
+        )
+        kept_model_findings = check_res.kept_findings
+        total_steps += check_res.steps
+        total_tokens += check_res.tokens
+        total_latency_s += check_res.latency_s
+        total_cost += check_res.cost
+        if check_res.partial:
+            stop_reason = "partial"
+        (pass1_res.trace_path / "checks.json").write_text(
+            json.dumps(check_res.records, indent=2),
+            encoding="utf-8",
+        )
 
     final_findings = [*kept_model_findings, *dep_res.findings]
     fabricated_count = sum(1 for f in final_findings if not verify(f, sandbox).ok)
@@ -668,6 +690,26 @@ def run_v4b(
         client,
         config,
         second_pass=True,
+        snapshot_path=snapshot_path,
+        http_client=http_client,
+    )
+
+
+def run_v4c(
+    task: Task,
+    client: LLMClient,
+    config: AgentConfig | None = None,
+    *,
+    snapshot_path: Path | None = None,
+    http_client: httpx.Client | None = None,
+) -> RunResult:
+    """Run variant V4C: exact V4B followed by a checker agent on non-OSV findings."""
+    return _run_v4(
+        task,
+        client,
+        config,
+        second_pass=True,
+        use_checker=True,
         snapshot_path=snapshot_path,
         http_client=http_client,
     )

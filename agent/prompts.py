@@ -122,6 +122,15 @@ Rules:
 7. Finish your review by calling the `submit_findings` tool with your list of findings, or an empty list if there are none.
 """
 
+CHECKER_SYSTEM_PROMPT: str = """You are checking one security finding that another reviewer reported. It may be right or wrong.
+Try to disprove it. The protection may be in another file, so use the tools to look for it.
+Finish by calling submit_verdict with one of these verdicts:
+- "false": you found code that proves the finding is wrong. Copy that code exactly as evidence, with its file and line numbers.
+- "real": you looked and the finding holds.
+- "unsure": anything else.
+Never answer "false" because you suspect a protection exists. You must have seen it.
+"""
+
 SUBMIT_FINDINGS_SPEC: dict[str, Any] = {
     "name": "submit_findings",
     "description": (
@@ -183,5 +192,46 @@ SUBMIT_FINDINGS_SPEC: dict[str, Any] = {
             },
         },
         "required": ["findings"],
+    },
+}
+
+SUBMIT_VERDICT_SPEC: dict[str, Any] = {
+    "name": "submit_verdict",
+    "description": (
+        "Submit the final verdict for the finding being checked. "
+        "When verdict is 'false', provide file, line_start, line_end, and exact verbatim evidence."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "verdict": {
+                "type": "string",
+                "enum": ["false", "real", "unsure"],
+                "description": "One of 'false', 'real', or 'unsure'.",
+            },
+            "reason": {
+                "type": "string",
+                "description": "Brief explanation of the verdict.",
+            },
+            "file": {
+                "type": "string",
+                "description": "Repo-relative path to the file containing disproving evidence (required for 'false').",
+            },
+            "line_start": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based starting line number of the disproving evidence (required for 'false').",
+            },
+            "line_end": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based ending line number of the disproving evidence (required for 'false').",
+            },
+            "evidence": {
+                "type": "string",
+                "description": "Exact code copied from the cited lines proving the finding is false (required for 'false').",
+            },
+        },
+        "required": ["verdict", "reason"],
     },
 }
