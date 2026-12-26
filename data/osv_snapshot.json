@@ -1,0 +1,3277 @@
+{
+  "PyPI:fastapi@0.168.4": {
+    "fetched_at": "2026-12-26",
+    "vulns": []
+  },
+  "PyPI:httpx@0.29.0": {
+    "fetched_at": "2026-12-26",
+    "vulns": []
+  },
+  "PyPI:itsdangerous@2.2.0": {
+    "fetched_at": "2026-12-26",
+    "vulns": []
+  },
+  "PyPI:jinja2@3.1.6": {
+    "fetched_at": "2026-12-26",
+    "vulns": []
+  },
+  "PyPI:python-dotenv@1.2.4": {
+    "fetched_at": "2026-12-26",
+    "vulns": []
+  },
+  "PyPI:python-multipart@0.0.37": {
+    "fetched_at": "2026-12-26",
+    "vulns": []
+  },
+  "PyPI:python-multipart@0.0.6": {
+    "fetched_at": "2026-12-26",
+    "vulns": [
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "last_known_affected_version_range": "<= 0.0.6",
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/02/GHSA-2jv5-9r88-3w3p/GHSA-2jv5-9r88-3w3p.json"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.7"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.2",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2024-24762",
+          "GHSA-qf9m-vfgh-m389",
+          "PYSEC-2024-38",
+          "PYSEC-2026-1850"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-400"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2024-02-12T17:28:12Z",
+          "nvd_published_at": null,
+          "severity": "HIGH"
+        },
+        "details": "### Summary\n\nWhen using form data, `python-multipart` uses a Regular Expression to parse the HTTP `Content-Type` header, including options.\n\nAn attacker could send a custom-made `Content-Type` option that is very difficult for the RegEx to process, consuming CPU resources and stalling indefinitely (minutes or more) while holding the main event loop. This means that process can't handle any more requests.\n\nThis can create a ReDoS (Regular expression Denial of Service): https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS\n\nThis only applies when the app uses form data, parsed with `python-multipart`.\n\n### Details\n\nA regular HTTP `Content-Type` header could look like:\n\n```\nContent-Type: text/html; charset=utf-8\n```\n\n`python-multipart` parses the option with this RegEx: https://github.com/andrew-d/python-multipart/blob/d3d16dae4b061c34fe9d3c9081d9800c49fc1f7a/multipart/multipart.py#L72-L74\n\nA custom option could be made and sent to the server to break it with:\n\n```\nContent-Type: application/x-www-form-urlencoded; !=\\\"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\n```\n\n### PoC\n\nCreate a simple WSGI application, that just parses the `Content-Type`, and run it with `python main.py`:\n\n```Python\n# main.py\nfrom wsgiref.simple_server import make_server\nfrom wsgiref.validate import validator\n\nfrom multipart.multipart import parse_options_header\n\n\ndef simple_app(environ, start_response):\n    _, _ = parse_options_header(environ[\"CONTENT_TYPE\"])\n\n    start_response(\"200 OK\", [(\"Content-type\", \"text/plain\")])\n    return [b\"Ok\"]\n\n\nhttpd = make_server(\"\", 8123, validator(simple_app))\nprint(\"Serving on port 8123...\")\nhttpd.serve_forever()\n```\n\nThen send the attacking request with:\n\n```console\n$ curl -v -X 'POST' -H $'Content-Type: application/x-www-form-urlencoded; !=\\\"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\' --data-binary 'input=1' 'http://localhost:8123/'\n```\n\n### Impact\n\nThis is a ReDoS, (Regular expression Denial of Service), so it only applies to those using python-multipart to read form data, such as Starlette and FastAPI.\n\n### Original Report\n\nThis was originally reported to FastAPI as an email to security@tiangolo.com, sent via https://huntr.com/, the original reporter is Marcello, https://github.com/byt3bl33d3r\n\n<details>\n<summary>Original report to FastAPI</summary>\n\nHey Tiangolo!\n\nMy name's Marcello and I work on the ProtectAI/Huntr Threat Research team, a few months ago we got a report (from @nicecatch2000) of a ReDoS affecting another very popular Python web framework. After some internal research, I found that FastAPI is vulnerable to the same ReDoS under certain conditions (only when it parses Form data not JSON).\n\nHere are the details: I'm using the latest version of FastAPI (0.109.0) and the following code:\n\n```Python\nfrom typing import Annotated\nfrom fastapi.responses import HTMLResponse\nfrom fastapi import FastAPI,Form\nfrom pydantic import BaseModel\n\nclass Item(BaseModel):\n    username: str\n\napp = FastAPI()\n\n@app.get(\"/\", response_class=HTMLResponse)\nasync def index():\n    return HTMLResponse(\"Test\", status_code=200)\n\n@app.post(\"/submit/\")\nasync def submit(username: Annotated[str, Form()]):\n    return {\"username\": username}\n\n@app.post(\"/submit_json/\")\nasync def submit_json(item: Item):\n    return {\"username\": item.username}\n```\n\nI'm running the above with uvicorn with the following command:\n\n```console\nuvicorn server:app\n```\n\nThen run the following cUrl command:\n\n```\ncurl -v -X 'POST' -H $'Content-Type: application/x-www-form-urlencoded; !=\\\"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\' --data-binary 'input=1' 'http://localhost:8000/submit/'\n```\n\nYou'll see the server locks up, is unable to serve anymore requests and one CPU core is pegged to 100%\n\nYou can even start uvicorn with multiple workers with the --workers 4 argument and as long as you send (workers + 1) requests you'll completely DoS the FastApi server.\n\nIf you try submitting Json to the /submit_json endpoint with the malicious Content-Type header you'll see it isn't vulnerable. So this only affects FastAPI when it parses Form data.\n\nCheers\n\n#### Impact\n\nAn attacker is able to cause a DoS on a FastApi server via a malicious Content-Type header if it parses Form data.\n\n#### Occurrences\n\n[params.py L586](https://github.com/tiangolo/fastapi/blob/d74b3b25659b42233a669f032529880de8bd6c2d/fastapi/params.py#L586)\n\n</details>",
+        "id": "GHSA-2jv5-9r88-3w3p",
+        "modified": "2026-09-10T03:50:05.199982721Z",
+        "published": "2024-02-12T17:28:12Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-2jv5-9r88-3w3p"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-24762"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/github/advisory-database/pull/4829"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/commit/20f0ef6b4e4caf7d69a667c54dff57fe467109a4"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/encode/starlette/commit/13e5c26a27f4903924624736abd6131b2da80cc5"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/tiangolo/fastapi/commit/9d34ad0ee8a0dfbbcce06f76c2d5d851085024fc"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/andrew-d/python-multipart/blob/d3d16dae4b061c34fe9d3c9081d9800c49fc1f7a/multipart/multipart.py#L72-L74"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/pypa/advisory-database/tree/main/vulns/fastapi/PYSEC-2024-38.yaml"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/tiangolo/fastapi/releases/tag/0.109.1"
+          }
+        ],
+        "related": [
+          "CVE-2024-24762"
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart vulnerable to Content-Type Header ReDoS"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/12/GHSA-59g5-xgcq-4qw3/GHSA-59g5-xgcq-4qw3.json"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.18"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.2",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2024-53981",
+          "PYSEC-2026-1851"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-770"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2024-12-02T21:37:04Z",
+          "nvd_published_at": "2024-12-02T16:15:14Z",
+          "severity": "HIGH"
+        },
+        "details": "### Summary\n\nWhen parsing form data, `python-multipart` skips line breaks (CR `\\r` or LF `\\n`) in front of the first boundary and any tailing bytes after the last boundary. This happens one byte at a time and emits a log event each time, which may cause excessive logging for certain inputs.\n\nAn attacker could abuse this by sending a malicious request with lots of data before the first or after the last boundary, causing high CPU load and stalling the processing thread for a significant amount of time. In case of ASGI application, this could stall the event loop and prevent other requests from being processed, resulting in a denial of service (DoS).\n\n### Impact\n\nApplications that use `python-multipart` to parse form data (or use frameworks that do so) are affected. \n\n### Original Report\n\nThis security issue was reported by:\n- GitHub security advisory in Starlette on October 30 by @Startr4ck\n- Email to `python-multipart` maintainer on October 3 by @mnqazi",
+        "id": "GHSA-59g5-xgcq-4qw3",
+        "modified": "2026-09-10T03:50:21.270678783Z",
+        "published": "2024-12-02T21:37:04Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-59g5-xgcq-4qw3"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-53981"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/commit/c4fe4d3cebc08c660e57dd709af1ffa7059b3177"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+            "type": "CVSS_V3"
+          },
+          {
+            "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+            "type": "CVSS_V4"
+          }
+        ],
+        "summary": "Denial of service (DoS) via deformation `multipart/form-data` boundary"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-5rvq-cxj2-64vf/GHSA-5rvq-cxj2-64vf.json"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.30"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.27",
+              "0.0.28",
+              "0.0.29",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-53539",
+          "PYSEC-2026-3036"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-400",
+            "CWE-407"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2026-06-15T20:24:09Z",
+          "nvd_published_at": null,
+          "severity": "HIGH"
+        },
+        "details": "### Summary\n\nWhen parsing `application/x-www-form-urlencoded` bodies, `QuerystringParser` located the field separator with a two step lookup: it first scanned the entire remaining buffer for `&`, and only when no `&` existed anywhere ahead did it fall back to scanning for `;`. For a body that uses `;` as the separator and contains no `&`, every field iteration performed a full failed `&` scan over the entire remaining buffer before locating the nearby `;`. With N semicolon separated fields in a chunk of size B, this yields O(B^2) byte comparisons per chunk.\n\nAn attacker can submit a small crafted body of the form `a;a;a;...` and cause the parser to spend seconds of CPU per request. A handful of concurrent requests can exhaust worker processes.\n\n### Details\n\nIn `python_multipart/multipart.py`, both the `FIELD_NAME` and `FIELD_DATA` states located the next separator like this:\n\n```python\nsep_pos = data.find(b\"&\", i)\nif sep_pos == -1:\n    sep_pos = data.find(b\";\", i)\n```\n\n`data.find(b\"&\", i)` scans from `i` to the end of the buffer and returns `-1` only when there is no `&` anywhere in the remainder. For a `;` separated body with no `&`, this failed full buffer scan repeats once per field, making parsing quadratic in the body length.\n\nFor example, a 1 MiB url encoded body consisting of `a;` repeated ~500,000 times, submitted with `Content-Type: application/x-www-form-urlencoded`, causes the parser to perform on the order of 10^11 byte comparisons, consuming several seconds of CPU for a single request. Cost scales quadratically with chunk size.\n\nThe parser is reachable through the public `QuerystringParser` class and through the high level `FormParser`, `create_form_parser`, and `parse_form` APIs for url encoded bodies. It is also the parser Starlette and FastAPI use for `application/x-www-form-urlencoded` request bodies via `request.form()`.\n\n### Impact\n\nUncontrolled CPU consumption (denial of service). Parsing is synchronous, so a single small crafted form body occupies the handling worker for seconds, blocking any other work on that worker until parsing finishes. Sustained concurrent requests keep workers continuously busy, degrading or denying service.\n\n### Mitigation\n\nUpgrade to `python-multipart` `0.0.30` or later, which treats only `&` as a field separator (per the [WHATWG URL standard](https://url.spec.whatwg.org/#urlencoded-parsing)) using a single bounded scan, making parsing linear in the body length.",
+        "id": "GHSA-5rvq-cxj2-64vf",
+        "modified": "2026-09-10T03:50:48.426087467Z",
+        "published": "2026-06-15T20:24:09Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-5rvq-cxj2-64vf"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart: Quadratic-time querystring parsing with semicolon separators causes CPU denial of service"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-6jv3-5f52-599m/GHSA-6jv3-5f52-599m.json"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.30"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.27",
+              "0.0.28",
+              "0.0.29",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-53538",
+          "PYSEC-2026-3037"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-436",
+            "CWE-444"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2026-06-15T20:22:25Z",
+          "nvd_published_at": null,
+          "severity": "LOW"
+        },
+        "details": "### Summary\n\n`QuerystringParser` treated `;` as a field separator in `application/x-www-form-urlencoded` bodies, in addition to `&`. The [WHATWG URL standard](https://url.spec.whatwg.org/#urlencoded-parsing), modern browsers, and Python's `urllib.parse` (since the CVE-2021-23336 fix) treat only `&` as a separator. This creates a parser differential: the same bytes are tokenized into different fields than a WHATWG compliant intermediary would produce, allowing an attacker to smuggle extra form fields past an upstream body inspecting component.\n\n### Details\n\nIn `python_multipart/multipart.py`, the `FIELD_NAME` and `FIELD_DATA` states located the next separator by scanning for `&` and, failing that, for `;`:\n\n```python\nsep_pos = data.find(b\"&\", i)\nif sep_pos == -1:\n    sep_pos = data.find(b\";\", i)\n```\n\nAs a result, `;` acted as a field boundary. Because the fallback only triggered when no `&` remained in the current chunk, tokenization also depended on unrelated bytes later in the buffer and on how the body was split across `write()` calls. This is the same class of issue as CVE-2021-23336 in CPython's `urllib.parse`.\n\nFor example, a body inspecting WAF or gateway that follows the WHATWG rule (only `&` separates fields) receives:\n\n```\nrole=user&x=;role=admin\n```\n\nThe upstream parses two fields, `role=user` and `x=\";role=admin\"`, sees a benign `role=user`, and forwards the request. `QuerystringParser` parsed the same bytes as three fields: `role=\"user\"`, `x=\"\"`, and `role=\"admin\"`. The application (for example via Starlette/FastAPI `request.form()`, where the last value wins) then received `role=admin`, a value the upstream validator never saw.\n\nThe parser is reachable through the public `QuerystringParser` class, the high level `FormParser`, `create_form_parser`, and `parse_form` APIs, and Starlette/FastAPI `request.form()` for url encoded bodies.\n\n### Impact\n\nInterpretation conflict / HTTP parameter pollution. An attacker can smuggle extra or overriding form fields past an upstream component that applies the WHATWG separator rule, reaching the backend with parameters the intermediary did not observe.\n\n### Mitigation\n\nUpgrade to `python-multipart` `0.0.30` or later, which treats only `&` as a field separator per the [WHATWG URL standard](https://url.spec.whatwg.org/#urlencoded-parsing). `;` is parsed as ordinary field data, matching `urllib.parse`, browsers, and other compliant parsers.",
+        "id": "GHSA-6jv3-5f52-599m",
+        "modified": "2026-09-10T03:51:07.925895532Z",
+        "published": "2026-06-15T20:22:25Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-6jv3-5f52-599m"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart: Semicolon treated as querystring field separator enables parameter smuggling"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/04/GHSA-mj87-hwqh-73pj/GHSA-mj87-hwqh-73pj.json"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.26"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-40347",
+          "PYSEC-2026-3038"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-400",
+            "CWE-834"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2026-04-15T19:45:44Z",
+          "nvd_published_at": "2026-04-18T00:16:38Z",
+          "severity": "MODERATE"
+        },
+        "details": "### Summary\n\nA denial of service vulnerability exists when parsing crafted `multipart/form-data` requests with large preamble or epilogue sections.\n\n### Details\n\nTwo inefficient multipart parsing paths could be abused with attacker-controlled input.\n\nBefore the first multipart boundary, the parser handled leading CR and LF bytes inefficiently while searching for the start of the first part. After the closing boundary, the parser continued processing trailing epilogue data instead of discarding it immediately. As a result, parsing time could grow with the size of crafted data placed before the first boundary or after the closing boundary.\n\n### Impact\n\nAn attacker can send oversized malformed multipart bodies that consume excessive CPU time during request parsing, reducing request-handling capacity and delaying legitimate requests. This issue degrades availability but does not typically result in a complete denial of service for the entire application.\n\n### Mitigation\n\nUpgrade to version `0.0.26` or later, which skips ahead to the next boundary candidate when processing leading CR/LF data and immediately discards epilogue data after the closing boundary.",
+        "id": "GHSA-mj87-hwqh-73pj",
+        "modified": "2026-12-20T20:12:52.446997877Z",
+        "published": "2026-04-15T19:45:44Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-mj87-hwqh-73pj"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-40347"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/releases/tag/0.0.26"
+          }
+        ],
+        "related": [
+          "CVE-2026-149228"
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart affected by Denial of Service via large multipart preamble or epilogue data"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-pp6c-gr5w-3c5g/GHSA-pp6c-gr5w-3c5g.json"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.27"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-42561",
+          "PYSEC-2026-3039"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-770"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2026-05-06T21:56:14Z",
+          "nvd_published_at": "2026-05-13T21:16:47Z",
+          "severity": "HIGH"
+        },
+        "details": "### Summary\n\n`python-multipart` has a denial of service vulnerability in multipart part header parsing. When parsing `multipart/form-data`, `MultipartParser` previously had no limit on the number of part headers or the size of an individual part header. An attacker could send a request with either many repeated headers without terminating the header block or a single very large header value, causing excessive CPU work before request rejection or completion.\n\n### Impact\n\nApplications that parse attacker-controlled `multipart/form-data` with affected versions of `python-multipart` can experience CPU exhaustion. ASGI applications using Starlette, FastAPI, or other frameworks that invoke `python-multipart` may have worker or event-loop delays while processing malicious upload requests.\n\n### Details\n\nThe affected parser states are `HEADER_FIELD_START`, `HEADER_FIELD`, `HEADER_VALUE_START`, `HEADER_VALUE`, and `HEADER_VALUE_ALMOST_DONE`. The issue can be triggered by:\n\n- A multipart part with an oversized individual header value.\n- A multipart part with many repeated header lines or an unterminated header block.\n\nBoth variants are addressed by enforcing default parser limits for maximum header count and maximum header size.\n\n### Mitigation\n\nUpgrade to `python-multipart` `0.0.27` or later.\n\nIf upgrading is not immediately possible, reduce exposure by enforcing request body size limits at the server, proxy, or framework layer. This is only a mitigation; affected versions of `python-multipart` still parse multipart part headers without the default header count and header size limits.",
+        "id": "GHSA-pp6c-gr5w-3c5g",
+        "modified": "2026-09-10T03:50:47.215892833Z",
+        "published": "2026-05-06T21:56:14Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-pp6c-gr5w-3c5g"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-42561"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart has Denial of Service via unbounded multipart part headers"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-v9pg-7xvm-68hf/GHSA-v9pg-7xvm-68hf.json"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.31"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.27",
+              "0.0.28",
+              "0.0.29",
+              "0.0.3",
+              "0.0.30",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-53540",
+          "PYSEC-2026-3040"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-1284"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2026-06-15T20:23:45Z",
+          "nvd_published_at": null,
+          "severity": "LOW"
+        },
+        "details": "### Summary\n\n`parse_form()` did not validate the `Content-Length` header before using it to bound its chunked read of the request body. A negative `Content-Length` turned the bounded read into a read-until-EOF, so the entire body was loaded into memory in a single read instead of in fixed-size chunks.\n\n### Details\n\n`parse_form()` reads the input stream in chunks, never reading more than the remaining `Content-Length` at a time. The per-chunk size is computed as `min(content_length - bytes_read, chunk_size)`. The header value was parsed to an integer without checking its sign, so a `Content-Length` of `-1` made this expression negative, and `input_stream.read(-1)` reads until end of stream. The intended bounded, chunked read therefore collapsed into a single unbounded read of the whole stream. The amount read is still bounded by what the client actually sends.\n\n### Impact\n\nThis only affects code that calls `parse_form()` directly with a `Content-Length` header taken from attacker-controlled input and without normalizing a negative value first. No known package is affected:\n\n* Starlette and FastAPI drive `MultipartParser` directly from the ASGI `receive()` stream and do not call `parse_form()`.\n* Known `parse_form()` consumers either do not forward `Content-Length` to it, recompute it from the already-read body, or run behind a layer (such as Werkzeug) that normalizes a negative `Content-Length` to `0`.\n\nThe realistic exposure is limited to bespoke WSGI or `http.server` handlers that forward raw client headers into `parse_form()`. In that case a crafted request buffers the body in memory at once, degrading availability under concurrent requests rather than causing a complete denial of service.\n\n### Mitigation\n\nUpgrade to version `0.0.31` or later, which rejects a negative `Content-Length` with a `ValueError` before reading the stream.",
+        "id": "GHSA-v9pg-7xvm-68hf",
+        "modified": "2026-09-10T03:50:50.590441047Z",
+        "published": "2026-06-15T20:23:45Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-v9pg-7xvm-68hf"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart: Negative Content-Length in parse_form buffers the entire body in memory"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-vffw-93wf-4j4q/GHSA-vffw-93wf-4j4q.json"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.30"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.27",
+              "0.0.28",
+              "0.0.29",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-53537",
+          "PYSEC-2026-3041"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-20",
+            "CWE-436"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2026-06-15T20:20:51Z",
+          "nvd_published_at": "2026-06-22T18:16:44Z",
+          "severity": "LOW"
+        },
+        "details": "### Summary\n\n`parse_options_header` parsed `Content-Disposition` (and `Content-Type`) headers with [`email.message.Message`](https://docs.python.org/3/library/email.compat32-message.html#email.message.Message), which transparently applies [RFC 2231](https://datatracker.ietf.org/doc/html/rfc2231)/[5987](https://datatracker.ietf.org/doc/html/rfc5987) decoding. The extended parameter syntax (`filename*=charset'lang'value`, `name*=...`, and the `filename*0`/`filename*1` continuation form) is decoded and surfaced under the bare `filename`/`name` key, and overrides the plain parameter when both are present. [RFC 7578 \u00a74.2](https://datatracker.ietf.org/doc/html/rfc7578#section-4.2) explicitly forbids the `filename*` form in `multipart/form-data`.\n\nComponents that follow RFC 7578, or that do not implement RFC 2231/5987 decoding for `multipart/form-data` (WAFs, proxies, gateways), may interpret such a header differently. An attacker can exploit that difference to smuggle a different field name or filename past an upstream inspector to the backend.\n\n### Details\n\nGiven both a plain and an extended parameter, the extended value won. For example:\n\n```\nContent-Disposition: form-data; name=\"comment\"; name*=utf-8''role\n```\n\nAn inspector following RFC 7578 sees the field `comment`, while the returned value was `name=role`. The same applies to filenames:\n\n```\nContent-Disposition: form-data; name=\"upload\"; filename=\"safe.txt\"; filename*=utf-8''evil.php\n```\n\nThe inspector sees `safe.txt`, while the returned value was `filename=evil.php`. Continuation parameters (`filename*0`, `filename*1`, and so on) were likewise reassembled into a `filename` invisible to a plain `filename=` match, and percent encoded sequences in the extended value were decoded (so `..%2F`, `%00`, and similar appeared in the returned filename).\n\nThis affects the high level `parse_options_header`, `FormParser`, `create_form_parser`, and `parse_form` APIs, and reaches Starlette/FastAPI through `request.form()`, where the smuggled value is exposed as the form field name or [`UploadFile.filename`](https://www.starlette.io/requests/#request-files).\n\n### Impact\n\nThis is an interpretation conflict ([CWE-436](https://cwe.mitre.org/data/definitions/436.html)) with other `multipart/form-data` parsers. An attacker able to submit `multipart/form-data` can present a different field name or filename to an upstream body inspecting component than the one delivered to the application. Concrete consequences depend on how the application uses these values, and may include bypassing a field name or filename based access/upload control, or, for an application that builds filesystem paths from the parsed filename without sanitization, path traversal via decoded `..%2F` sequences. Decoded control bytes such as `%00` can likewise cause confusion between an upstream validator and the backend. The `File` class applies `os.path.basename`, so file writing through it is not directly affected.\n\n### Mitigation\n\nUpgrade to `python-multipart` `0.0.30` or later, which ignores RFC 2231/5987 extended parameters (`name*`, `filename*`, and their continuations) so the plain `name`/`filename` parameter remains authoritative. RFC 7578 \u00a74.2 forbids `filename*` for `multipart/form-data`; `name*` and the continuation forms are dropped for the same reason, since they are not valid `multipart/form-data` parameters either.",
+        "id": "GHSA-vffw-93wf-4j4q",
+        "modified": "2026-09-10T03:50:50.585695996Z",
+        "published": "2026-06-15T20:20:51Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-vffw-93wf-4j4q"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-53537"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-vffw-93wf-4j4q"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-3041.yaml"
+          },
+          {
+            "type": "WEB",
+            "url": "https://pypi.org/project/python-multipart"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart: Content-Disposition parameter smuggling via RFC 2231/5987 extended parameters"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/01/GHSA-wp53-j4wj-2cfg/GHSA-wp53-j4wj-2cfg.json"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.22"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-24486",
+          "PYSEC-2026-1852"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-22"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2026-01-26T23:28:05Z",
+          "nvd_published_at": "2026-01-27T01:16:02Z",
+          "severity": "HIGH"
+        },
+        "details": "### Summary\n\nA Path Traversal vulnerability exists when using non-default configuration options `UPLOAD_DIR` and `UPLOAD_KEEP_FILENAME=True`. An attacker can write uploaded files to arbitrary locations on the filesystem by crafting a malicious filename.\n\n### Details\n\nWhen `UPLOAD_DIR` is set and `UPLOAD_KEEP_FILENAME` is `True`, the library constructs the file path using `os.path.join(file_dir, fname)`. Due to the behavior of `os.path.join()`, if the filename begins with a `/`, all preceding path components are discarded:\n\n```py\nos.path.join(\"/upload/dir\", \"/etc/malicious\") == \"/etc/malicious\"\n```\n                        \nThis allows an attacker to bypass the intended upload directory and write files to arbitrary paths.                                         \n                                                                                                                                              \n#### Affected Configuration                                                                                                                      \n                                                                                                                                              \nProjects are only affected if all of the following are true:                                                                                     \n- `UPLOAD_DIR` is set\n- `UPLOAD_KEEP_FILENAME` is set to True\n- The uploaded file exceeds `MAX_MEMORY_FILE_SIZE` (triggering a flush to disk)\n\nThe default configuration is not vulnerable.                                                                                                \n                                                                                                                                              \n#### Impact                                                                                                                                   \n                                                                                                                                              \nArbitrary file write to attacker-controlled paths on the filesystem.                                                                        \n                                                                                                                                              \n#### Mitigation                                                                                                                                  \n                                                                                                                                              \nUpgrade to version 0.0.22, or avoid using `UPLOAD_KEEP_FILENAME=True` in project configurations.",
+        "id": "GHSA-wp53-j4wj-2cfg",
+        "modified": "2026-12-20T20:12:52.355087082Z",
+        "published": "2026-01-26T23:28:05Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-wp53-j4wj-2cfg"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-24486"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/commit/9433f4bbc9652bdde82bbe380984e32f8cfc89c4"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/releases/tag/0.0.22"
+          }
+        ],
+        "related": [
+          "CVE-2026-154999"
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:L",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "Python-Multipart has Arbitrary File Write via Non-Default Configuration"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-1850.yaml"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.7"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.2",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2024-24762",
+          "GHSA-2jv5-9r88-3w3p",
+          "GHSA-qf9m-vfgh-m389",
+          "PYSEC-2024-38"
+        ],
+        "details": "### Summary\n\nWhen using form data, `python-multipart` uses a Regular Expression to parse the HTTP `Content-Type` header, including options.\n\nAn attacker could send a custom-made `Content-Type` option that is very difficult for the RegEx to process, consuming CPU resources and stalling indefinitely (minutes or more) while holding the main event loop. This means that process can't handle any more requests.\n\nThis can create a ReDoS (Regular expression Denial of Service): https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS\n\nThis only applies when the app uses form data, parsed with `python-multipart`.\n\n### Details\n\nA regular HTTP `Content-Type` header could look like:\n\n```\nContent-Type: text/html; charset=utf-8\n```\n\n`python-multipart` parses the option with this RegEx: https://github.com/andrew-d/python-multipart/blob/d3d16dae4b061c34fe9d3c9081d9800c49fc1f7a/multipart/multipart.py#L72-L74\n\nA custom option could be made and sent to the server to break it with:\n\n```\nContent-Type: application/x-www-form-urlencoded; !=\\\"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\n```\n\n### PoC\n\nCreate a simple WSGI application, that just parses the `Content-Type`, and run it with `python main.py`:\n\n```Python\n# main.py\nfrom wsgiref.simple_server import make_server\nfrom wsgiref.validate import validator\n\nfrom multipart.multipart import parse_options_header\n\n\ndef simple_app(environ, start_response):\n    _, _ = parse_options_header(environ[\"CONTENT_TYPE\"])\n\n    start_response(\"200 OK\", [(\"Content-type\", \"text/plain\")])\n    return [b\"Ok\"]\n\n\nhttpd = make_server(\"\", 8123, validator(simple_app))\nprint(\"Serving on port 8123...\")\nhttpd.serve_forever()\n```\n\nThen send the attacking request with:\n\n```console\n$ curl -v -X 'POST' -H $'Content-Type: application/x-www-form-urlencoded; !=\\\"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\' --data-binary 'input=1' 'http://localhost:8123/'\n```\n\n### Impact\n\nThis is a ReDoS, (Regular expression Denial of Service), so it only applies to those using python-multipart to read form data, such as Starlette and FastAPI.\n\n### Original Report\n\nThis was originally reported to FastAPI as an email to security@tiangolo.com, sent via https://huntr.com/, the original reporter is Marcello, https://github.com/byt3bl33d3r\n\n<details>\n<summary>Original report to FastAPI</summary>\n\nHey Tiangolo!\n\nMy name's Marcello and I work on the ProtectAI/Huntr Threat Research team, a few months ago we got a report (from @nicecatch2000) of a ReDoS affecting another very popular Python web framework. After some internal research, I found that FastAPI is vulnerable to the same ReDoS under certain conditions (only when it parses Form data not JSON).\n\nHere are the details: I'm using the latest version of FastAPI (0.109.0) and the following code:\n\n```Python\nfrom typing import Annotated\nfrom fastapi.responses import HTMLResponse\nfrom fastapi import FastAPI,Form\nfrom pydantic import BaseModel\n\nclass Item(BaseModel):\n    username: str\n\napp = FastAPI()\n\n@app.get(\"/\", response_class=HTMLResponse)\nasync def index():\n    return HTMLResponse(\"Test\", status_code=200)\n\n@app.post(\"/submit/\")\nasync def submit(username: Annotated[str, Form()]):\n    return {\"username\": username}\n\n@app.post(\"/submit_json/\")\nasync def submit_json(item: Item):\n    return {\"username\": item.username}\n```\n\nI'm running the above with uvicorn with the following command:\n\n```console\nuvicorn server:app\n```\n\nThen run the following cUrl command:\n\n```\ncurl -v -X 'POST' -H $'Content-Type: application/x-www-form-urlencoded; !=\\\"\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\' --data-binary 'input=1' 'http://localhost:8000/submit/'\n```\n\nYou'll see the server locks up, is unable to serve anymore requests and one CPU core is pegged to 100%\n\nYou can even start uvicorn with multiple workers with the --workers 4 argument and as long as you send (workers + 1) requests you'll completely DoS the FastApi server.\n\nIf you try submitting Json to the /submit_json endpoint with the malicious Content-Type header you'll see it isn't vulnerable. So this only affects FastAPI when it parses Form data.\n\nCheers\n\n#### Impact\n\nAn attacker is able to cause a DoS on a FastApi server via a malicious Content-Type header if it parses Form data.\n\n#### Occurrences\n\n[params.py L586](https://github.com/tiangolo/fastapi/blob/d74b3b25659b42233a669f032529880de8bd6c2d/fastapi/params.py#L586)\n\n</details>",
+        "id": "PYSEC-2026-1850",
+        "modified": "2026-07-07T17:56:49.144644089Z",
+        "published": "2026-07-07T11:45:32.513395Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-2jv5-9r88-3w3p"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-24762"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/github/advisory-database/pull/4829"
+          },
+          {
+            "type": "FIX",
+            "url": "https://github.com/Kludex/python-multipart/commit/20f0ef6b4e4caf7d69a667c54dff57fe467109a4"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/encode/starlette/commit/13e5c26a27f4903924624736abd6131b2da80cc5"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/tiangolo/fastapi/commit/9d34ad0ee8a0dfbbcce06f76c2d5d851085024fc"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/andrew-d/python-multipart/blob/d3d16dae4b061c34fe9d3c9081d9800c49fc1f7a/multipart/multipart.py#L72-L74"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/pypa/advisory-database/tree/main/vulns/fastapi/PYSEC-2024-38.yaml"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/tiangolo/fastapi/releases/tag/0.109.1"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://pypi.org/project/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-2jv5-9r88-3w3p"
+          }
+        ],
+        "schema_version": "1.7.5",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart vulnerable to Content-Type Header ReDoS"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-1851.yaml"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.18"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.2",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2024-53981",
+          "GHSA-59g5-xgcq-4qw3"
+        ],
+        "details": "### Summary\n\nWhen parsing form data, `python-multipart` skips line breaks (CR `\\r` or LF `\\n`) in front of the first boundary and any tailing bytes after the last boundary. This happens one byte at a time and emits a log event each time, which may cause excessive logging for certain inputs.\n\nAn attacker could abuse this by sending a malicious request with lots of data before the first or after the last boundary, causing high CPU load and stalling the processing thread for a significant amount of time. In case of ASGI application, this could stall the event loop and prevent other requests from being processed, resulting in a denial of service (DoS).\n\n### Impact\n\nApplications that use `python-multipart` to parse form data (or use frameworks that do so) are affected. \n\n### Original Report\n\nThis security issue was reported by:\n- GitHub security advisory in Starlette on October 30 by @Startr4ck\n- Email to `python-multipart` maintainer on October 3 by @mnqazi",
+        "id": "PYSEC-2026-1851",
+        "modified": "2026-07-07T17:48:07.212662534Z",
+        "published": "2026-07-07T14:34:46.120148Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-59g5-xgcq-4qw3"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-53981"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/commit/c4fe4d3cebc08c660e57dd709af1ffa7059b3177"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://pypi.org/project/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-59g5-xgcq-4qw3"
+          }
+        ],
+        "schema_version": "1.7.5",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+            "type": "CVSS_V3"
+          },
+          {
+            "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+            "type": "CVSS_V4"
+          }
+        ],
+        "summary": "Denial of service (DoS) via deformation `multipart/form-data` boundary"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-1852.yaml"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.22"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-24486",
+          "GHSA-wp53-j4wj-2cfg"
+        ],
+        "details": "### Summary\n\nA Path Traversal vulnerability exists when using non-default configuration options `UPLOAD_DIR` and `UPLOAD_KEEP_FILENAME=True`. An attacker can write uploaded files to arbitrary locations on the filesystem by crafting a malicious filename.\n\n### Details\n\nWhen `UPLOAD_DIR` is set and `UPLOAD_KEEP_FILENAME` is `True`, the library constructs the file path using `os.path.join(file_dir, fname)`. Due to the behavior of `os.path.join()`, if the filename begins with a `/`, all preceding path components are discarded:\n\n```py\nos.path.join(\"/upload/dir\", \"/etc/malicious\") == \"/etc/malicious\"\n```\n                        \nThis allows an attacker to bypass the intended upload directory and write files to arbitrary paths.                                         \n                                                                                                                                              \n#### Affected Configuration                                                                                                                      \n                                                                                                                                              \nProjects are only affected if all of the following are true:                                                                                     \n- `UPLOAD_DIR` is set\n- `UPLOAD_KEEP_FILENAME` is set to True\n- The uploaded file exceeds `MAX_MEMORY_FILE_SIZE` (triggering a flush to disk)\n\nThe default configuration is not vulnerable.                                                                                                \n                                                                                                                                              \n#### Impact                                                                                                                                   \n                                                                                                                                              \nArbitrary file write to attacker-controlled paths on the filesystem.                                                                        \n                                                                                                                                              \n#### Mitigation                                                                                                                                  \n                                                                                                                                              \nUpgrade to version 0.0.22, or avoid using `UPLOAD_KEEP_FILENAME=True` in project configurations.",
+        "id": "PYSEC-2026-1852",
+        "modified": "2026-07-07T17:48:07.217083848Z",
+        "published": "2026-07-07T16:03:20.509610Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-wp53-j4wj-2cfg"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-24486"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/commit/9433f4bbc9652bdde82bbe380984e32f8cfc89c4"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/releases/tag/0.0.22"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://pypi.org/project/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-wp53-j4wj-2cfg"
+          }
+        ],
+        "schema_version": "1.7.5",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:L",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "Python-Multipart has Arbitrary File Write via Non-Default Configuration"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-3036.yaml"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.30"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.27",
+              "0.0.28",
+              "0.0.29",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-53539",
+          "GHSA-5rvq-cxj2-64vf"
+        ],
+        "details": "### Summary\n\nWhen parsing `application/x-www-form-urlencoded` bodies, `QuerystringParser` located the field separator with a two step lookup: it first scanned the entire remaining buffer for `&`, and only when no `&` existed anywhere ahead did it fall back to scanning for `;`. For a body that uses `;` as the separator and contains no `&`, every field iteration performed a full failed `&` scan over the entire remaining buffer before locating the nearby `;`. With N semicolon separated fields in a chunk of size B, this yields O(B^2) byte comparisons per chunk.\n\nAn attacker can submit a small crafted body of the form `a;a;a;...` and cause the parser to spend seconds of CPU per request. A handful of concurrent requests can exhaust worker processes.\n\n### Details\n\nIn `python_multipart/multipart.py`, both the `FIELD_NAME` and `FIELD_DATA` states located the next separator like this:\n\n```python\nsep_pos = data.find(b\"&\", i)\nif sep_pos == -1:\n    sep_pos = data.find(b\";\", i)\n```\n\n`data.find(b\"&\", i)` scans from `i` to the end of the buffer and returns `-1` only when there is no `&` anywhere in the remainder. For a `;` separated body with no `&`, this failed full buffer scan repeats once per field, making parsing quadratic in the body length.\n\nFor example, a 1 MiB url encoded body consisting of `a;` repeated ~500,000 times, submitted with `Content-Type: application/x-www-form-urlencoded`, causes the parser to perform on the order of 10^11 byte comparisons, consuming several seconds of CPU for a single request. Cost scales quadratically with chunk size.\n\nThe parser is reachable through the public `QuerystringParser` class and through the high level `FormParser`, `create_form_parser`, and `parse_form` APIs for url encoded bodies. It is also the parser Starlette and FastAPI use for `application/x-www-form-urlencoded` request bodies via `request.form()`.\n\n### Impact\n\nUncontrolled CPU consumption (denial of service). Parsing is synchronous, so a single small crafted form body occupies the handling worker for seconds, blocking any other work on that worker until parsing finishes. Sustained concurrent requests keep workers continuously busy, degrading or denying service.\n\n### Mitigation\n\nUpgrade to `python-multipart` `0.0.30` or later, which treats only `&` as a field separator (per the [WHATWG URL standard](https://url.spec.whatwg.org/#urlencoded-parsing)) using a single bounded scan, making parsing linear in the body length.",
+        "id": "PYSEC-2026-3036",
+        "modified": "2026-07-13T16:33:29.036422056Z",
+        "published": "2026-07-13T15:46:17.364140Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-5rvq-cxj2-64vf"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://pypi.org/project/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-5rvq-cxj2-64vf"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-53539"
+          }
+        ],
+        "schema_version": "1.7.5",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart: Quadratic-time querystring parsing with semicolon separators causes CPU denial of service"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-3037.yaml"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.30"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.27",
+              "0.0.28",
+              "0.0.29",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-53538",
+          "GHSA-6jv3-5f52-599m"
+        ],
+        "details": "### Summary\n\n`QuerystringParser` treated `;` as a field separator in `application/x-www-form-urlencoded` bodies, in addition to `&`. The [WHATWG URL standard](https://url.spec.whatwg.org/#urlencoded-parsing), modern browsers, and Python's `urllib.parse` (since the CVE-2021-23336 fix) treat only `&` as a separator. This creates a parser differential: the same bytes are tokenized into different fields than a WHATWG compliant intermediary would produce, allowing an attacker to smuggle extra form fields past an upstream body inspecting component.\n\n### Details\n\nIn `python_multipart/multipart.py`, the `FIELD_NAME` and `FIELD_DATA` states located the next separator by scanning for `&` and, failing that, for `;`:\n\n```python\nsep_pos = data.find(b\"&\", i)\nif sep_pos == -1:\n    sep_pos = data.find(b\";\", i)\n```\n\nAs a result, `;` acted as a field boundary. Because the fallback only triggered when no `&` remained in the current chunk, tokenization also depended on unrelated bytes later in the buffer and on how the body was split across `write()` calls. This is the same class of issue as CVE-2021-23336 in CPython's `urllib.parse`.\n\nFor example, a body inspecting WAF or gateway that follows the WHATWG rule (only `&` separates fields) receives:\n\n```\nrole=user&x=;role=admin\n```\n\nThe upstream parses two fields, `role=user` and `x=\";role=admin\"`, sees a benign `role=user`, and forwards the request. `QuerystringParser` parsed the same bytes as three fields: `role=\"user\"`, `x=\"\"`, and `role=\"admin\"`. The application (for example via Starlette/FastAPI `request.form()`, where the last value wins) then received `role=admin`, a value the upstream validator never saw.\n\nThe parser is reachable through the public `QuerystringParser` class, the high level `FormParser`, `create_form_parser`, and `parse_form` APIs, and Starlette/FastAPI `request.form()` for url encoded bodies.\n\n### Impact\n\nInterpretation conflict / HTTP parameter pollution. An attacker can smuggle extra or overriding form fields past an upstream component that applies the WHATWG separator rule, reaching the backend with parameters the intermediary did not observe.\n\n### Mitigation\n\nUpgrade to `python-multipart` `0.0.30` or later, which treats only `&` as a field separator per the [WHATWG URL standard](https://url.spec.whatwg.org/#urlencoded-parsing). `;` is parsed as ordinary field data, matching `urllib.parse`, browsers, and other compliant parsers.",
+        "id": "PYSEC-2026-3037",
+        "modified": "2026-07-13T16:33:29.021693741Z",
+        "published": "2026-07-13T15:46:17.263527Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-6jv3-5f52-599m"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://pypi.org/project/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-6jv3-5f52-599m"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-53538"
+          }
+        ],
+        "schema_version": "1.7.5",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart: Semicolon treated as querystring field separator enables parameter smuggling"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-3038.yaml"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.26"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-40347",
+          "GHSA-mj87-hwqh-73pj"
+        ],
+        "details": "### Summary\n\nA denial of service vulnerability exists when parsing crafted `multipart/form-data` requests with large preamble or epilogue sections.\n\n### Details\n\nTwo inefficient multipart parsing paths could be abused with attacker-controlled input.\n\nBefore the first multipart boundary, the parser handled leading CR and LF bytes inefficiently while searching for the start of the first part. After the closing boundary, the parser continued processing trailing epilogue data instead of discarding it immediately. As a result, parsing time could grow with the size of crafted data placed before the first boundary or after the closing boundary.\n\n### Impact\n\nAn attacker can send oversized malformed multipart bodies that consume excessive CPU time during request parsing, reducing request-handling capacity and delaying legitimate requests. This issue degrades availability but does not typically result in a complete denial of service for the entire application.\n\n### Mitigation\n\nUpgrade to version `0.0.26` or later, which skips ahead to the next boundary candidate when processing leading CR/LF data and immediately discards epilogue data after the closing boundary.",
+        "id": "PYSEC-2026-3038",
+        "modified": "2026-07-13T16:33:29.086443165Z",
+        "published": "2026-07-13T15:02:48.004841Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-mj87-hwqh-73pj"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-40347"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/releases/tag/0.0.26"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://pypi.org/project/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-mj87-hwqh-73pj"
+          }
+        ],
+        "schema_version": "1.7.5",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart affected by Denial of Service via large multipart preamble or epilogue data"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-3039.yaml"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.27"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-42561",
+          "GHSA-pp6c-gr5w-3c5g"
+        ],
+        "details": "### Summary\n\n`python-multipart` has a denial of service vulnerability in multipart part header parsing. When parsing `multipart/form-data`, `MultipartParser` previously had no limit on the number of part headers or the size of an individual part header. An attacker could send a request with either many repeated headers without terminating the header block or a single very large header value, causing excessive CPU work before request rejection or completion.\n\n### Impact\n\nApplications that parse attacker-controlled `multipart/form-data` with affected versions of `python-multipart` can experience CPU exhaustion. ASGI applications using Starlette, FastAPI, or other frameworks that invoke `python-multipart` may have worker or event-loop delays while processing malicious upload requests.\n\n### Details\n\nThe affected parser states are `HEADER_FIELD_START`, `HEADER_FIELD`, `HEADER_VALUE_START`, `HEADER_VALUE`, and `HEADER_VALUE_ALMOST_DONE`. The issue can be triggered by:\n\n- A multipart part with an oversized individual header value.\n- A multipart part with many repeated header lines or an unterminated header block.\n\nBoth variants are addressed by enforcing default parser limits for maximum header count and maximum header size.\n\n### Mitigation\n\nUpgrade to `python-multipart` `0.0.27` or later.\n\nIf upgrading is not immediately possible, reduce exposure by enforcing request body size limits at the server, proxy, or framework layer. This is only a mitigation; affected versions of `python-multipart` still parse multipart part headers without the default header count and header size limits.",
+        "id": "PYSEC-2026-3039",
+        "modified": "2026-07-13T16:33:29.070412322Z",
+        "published": "2026-07-13T15:15:39.936658Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-pp6c-gr5w-3c5g"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-42561"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://pypi.org/project/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-pp6c-gr5w-3c5g"
+          }
+        ],
+        "schema_version": "1.7.5",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart has Denial of Service via unbounded multipart part headers"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-3040.yaml"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.31"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.27",
+              "0.0.28",
+              "0.0.29",
+              "0.0.3",
+              "0.0.30",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-53540",
+          "GHSA-v9pg-7xvm-68hf"
+        ],
+        "details": "### Summary\n\n`parse_form()` did not validate the `Content-Length` header before using it to bound its chunked read of the request body. A negative `Content-Length` turned the bounded read into a read-until-EOF, so the entire body was loaded into memory in a single read instead of in fixed-size chunks.\n\n### Details\n\n`parse_form()` reads the input stream in chunks, never reading more than the remaining `Content-Length` at a time. The per-chunk size is computed as `min(content_length - bytes_read, chunk_size)`. The header value was parsed to an integer without checking its sign, so a `Content-Length` of `-1` made this expression negative, and `input_stream.read(-1)` reads until end of stream. The intended bounded, chunked read therefore collapsed into a single unbounded read of the whole stream. The amount read is still bounded by what the client actually sends.\n\n### Impact\n\nThis only affects code that calls `parse_form()` directly with a `Content-Length` header taken from attacker-controlled input and without normalizing a negative value first. No known package is affected:\n\n* Starlette and FastAPI drive `MultipartParser` directly from the ASGI `receive()` stream and do not call `parse_form()`.\n* Known `parse_form()` consumers either do not forward `Content-Length` to it, recompute it from the already-read body, or run behind a layer (such as Werkzeug) that normalizes a negative `Content-Length` to `0`.\n\nThe realistic exposure is limited to bespoke WSGI or `http.server` handlers that forward raw client headers into `parse_form()`. In that case a crafted request buffers the body in memory at once, degrading availability under concurrent requests rather than causing a complete denial of service.\n\n### Mitigation\n\nUpgrade to version `0.0.31` or later, which rejects a negative `Content-Length` with a `ValueError` before reading the stream.",
+        "id": "PYSEC-2026-3040",
+        "modified": "2026-07-13T16:33:29.088234122Z",
+        "published": "2026-07-13T15:46:17.309964Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-v9pg-7xvm-68hf"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://pypi.org/project/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-v9pg-7xvm-68hf"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-53540"
+          }
+        ],
+        "schema_version": "1.7.5",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart: Negative Content-Length in parse_form buffers the entire body in memory"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/pypa/advisory-database/blob/main/vulns/python-multipart/PYSEC-2026-3041.yaml"
+            },
+            "package": {
+              "ecosystem": "PyPI",
+              "name": "python-multipart",
+              "purl": "pkg:pypi/python-multipart"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "0.0.30"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.0.1",
+              "0.0.10",
+              "0.0.11",
+              "0.0.12",
+              "0.0.13",
+              "0.0.14",
+              "0.0.15",
+              "0.0.16",
+              "0.0.17",
+              "0.0.18",
+              "0.0.19",
+              "0.0.2",
+              "0.0.20",
+              "0.0.21",
+              "0.0.22",
+              "0.0.23",
+              "0.0.24",
+              "0.0.25",
+              "0.0.26",
+              "0.0.27",
+              "0.0.28",
+              "0.0.29",
+              "0.0.3",
+              "0.0.4",
+              "0.0.5",
+              "0.0.6",
+              "0.0.7",
+              "0.0.8",
+              "0.0.9"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-53537",
+          "GHSA-vffw-93wf-4j4q"
+        ],
+        "details": "### Summary\n\n`parse_options_header` parsed `Content-Disposition` (and `Content-Type`) headers with [`email.message.Message`](https://docs.python.org/3/library/email.compat32-message.html#email.message.Message), which transparently applies [RFC 2231](https://datatracker.ietf.org/doc/html/rfc2231)/[5987](https://datatracker.ietf.org/doc/html/rfc5987) decoding. The extended parameter syntax (`filename*=charset'lang'value`, `name*=...`, and the `filename*0`/`filename*1` continuation form) is decoded and surfaced under the bare `filename`/`name` key, and overrides the plain parameter when both are present. [RFC 7578 \u00a74.2](https://datatracker.ietf.org/doc/html/rfc7578#section-4.2) explicitly forbids the `filename*` form in `multipart/form-data`.\n\nComponents that follow RFC 7578, or that do not implement RFC 2231/5987 decoding for `multipart/form-data` (WAFs, proxies, gateways), may interpret such a header differently. An attacker can exploit that difference to smuggle a different field name or filename past an upstream inspector to the backend.\n\n### Details\n\nGiven both a plain and an extended parameter, the extended value won. For example:\n\n```\nContent-Disposition: form-data; name=\"comment\"; name*=utf-8''role\n```\n\nAn inspector following RFC 7578 sees the field `comment`, while the returned value was `name=role`. The same applies to filenames:\n\n```\nContent-Disposition: form-data; name=\"upload\"; filename=\"safe.txt\"; filename*=utf-8''evil.php\n```\n\nThe inspector sees `safe.txt`, while the returned value was `filename=evil.php`. Continuation parameters (`filename*0`, `filename*1`, and so on) were likewise reassembled into a `filename` invisible to a plain `filename=` match, and percent encoded sequences in the extended value were decoded (so `..%2F`, `%00`, and similar appeared in the returned filename).\n\nThis affects the high level `parse_options_header`, `FormParser`, `create_form_parser`, and `parse_form` APIs, and reaches Starlette/FastAPI through `request.form()`, where the smuggled value is exposed as the form field name or [`UploadFile.filename`](https://www.starlette.io/requests/#request-files).\n\n### Impact\n\nThis is an interpretation conflict ([CWE-436](https://cwe.mitre.org/data/definitions/436.html)) with other `multipart/form-data` parsers. An attacker able to submit `multipart/form-data` can present a different field name or filename to an upstream body inspecting component than the one delivered to the application. Concrete consequences depend on how the application uses these values, and may include bypassing a field name or filename based access/upload control, or, for an application that builds filesystem paths from the parsed filename without sanitization, path traversal via decoded `..%2F` sequences. Decoded control bytes such as `%00` can likewise cause confusion between an upstream validator and the backend. The `File` class applies `os.path.basename`, so file writing through it is not directly affected.\n\n### Mitigation\n\nUpgrade to `python-multipart` `0.0.30` or later, which ignores RFC 2231/5987 extended parameters (`name*`, `filename*`, and their continuations) so the plain `name`/`filename` parameter remains authoritative. RFC 7578 \u00a74.2 forbids `filename*` for `multipart/form-data`; `name*` and the continuation forms are dropped for the same reason, since they are not valid `multipart/form-data` parameters either.",
+        "id": "PYSEC-2026-3041",
+        "modified": "2026-07-13T16:33:29.205974608Z",
+        "published": "2026-07-13T15:46:17.215883Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/Kludex/python-multipart/security/advisories/GHSA-vffw-93wf-4j4q"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/Kludex/python-multipart"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://pypi.org/project/python-multipart"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-vffw-93wf-4j4q"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-53537"
+          }
+        ],
+        "schema_version": "1.7.5",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "python-multipart: Content-Disposition parameter smuggling via RFC 2231/5987 extended parameters"
+      }
+    ]
+  },
+  "PyPI:starlette@1.11.2": {
+    "fetched_at": "2026-12-26",
+    "vulns": []
+  },
+  "PyPI:uvicorn@0.58.0": {
+    "fetched_at": "2026-12-26",
+    "vulns": []
+  },
+  "npm:lodash@4.17.15": {
+    "fetched_at": "2026-12-26",
+    "vulns": [
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/01/GHSA-29mw-wpgm-hmr9/GHSA-29mw-wpgm-hmr9.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash",
+              "purl": "pkg:npm/lodash"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.17.21"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/01/GHSA-29mw-wpgm-hmr9/GHSA-29mw-wpgm-hmr9.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash-es",
+              "purl": "pkg:npm/lodash-es"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.17.21"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/01/GHSA-29mw-wpgm-hmr9/GHSA-29mw-wpgm-hmr9.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.trimend",
+              "purl": "pkg:npm/lodash.trimend"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "last_affected": "4.5.1"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/01/GHSA-29mw-wpgm-hmr9/GHSA-29mw-wpgm-hmr9.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.trim",
+              "purl": "pkg:npm/lodash.trim"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "last_affected": "4.5.1"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/01/GHSA-29mw-wpgm-hmr9/GHSA-29mw-wpgm-hmr9.json"
+            },
+            "package": {
+              "ecosystem": "RubyGems",
+              "name": "lodash-rails",
+              "purl": "pkg:gem/lodash-rails"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.17.21"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "4.0.0",
+              "4.11.2",
+              "4.12.0",
+              "4.13.1",
+              "4.14.1",
+              "4.15.0",
+              "4.16.1",
+              "4.16.3",
+              "4.16.4",
+              "4.16.6",
+              "4.17.10",
+              "4.17.11",
+              "4.17.14",
+              "4.17.15",
+              "4.17.2",
+              "4.17.4",
+              "4.17.5",
+              "4.3.0",
+              "4.5.1",
+              "4.6.1"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2020-28500"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-1333",
+            "CWE-400"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2021-03-19T22:45:28Z",
+          "nvd_published_at": "2021-02-15T11:15:00Z",
+          "severity": "MODERATE"
+        },
+        "details": "All versions of package lodash prior to 4.17.21 are vulnerable to Regular Expression Denial of Service (ReDoS) via the `toNumber`, `trim` and `trimEnd` functions. \n\nSteps to reproduce (provided by reporter Liyuan Chen):\n```js\nvar lo = require('lodash');\n\nfunction build_blank(n) {\n    var ret = \"1\"\n    for (var i = 0; i < n; i++) {\n        ret += \" \"\n    }\n    return ret + \"1\";\n}\nvar s = build_blank(50000) var time0 = Date.now();\nlo.trim(s) \nvar time_cost0 = Date.now() - time0;\nconsole.log(\"time_cost0: \" + time_cost0);\nvar time1 = Date.now();\nlo.toNumber(s) var time_cost1 = Date.now() - time1;\nconsole.log(\"time_cost1: \" + time_cost1);\nvar time2 = Date.now();\nlo.trimEnd(s);\nvar time_cost2 = Date.now() - time2;\nconsole.log(\"time_cost2: \" + time_cost2);\n```",
+        "id": "GHSA-29mw-wpgm-hmr9",
+        "modified": "2025-09-29T21:12:31.102523Z",
+        "published": "2022-01-06T20:30:46Z",
+        "references": [
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2020-28500"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/github/advisory-database/pull/6139"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/pull/5065"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/pull/5065/commits/02906b8191d3c100c193fe6f7b27d1c40f200bb7"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/commit/c4847ebe7d14540bb28a8b932a9ce1b9ecbfee1a"
+          },
+          {
+            "type": "WEB",
+            "url": "https://www.oracle.com/security-alerts/cpuoct2021.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://www.oracle.com/security-alerts/cpujul2022.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://www.oracle.com/security-alerts/cpujan2022.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://www.oracle.com//security-alerts/cpujul2021.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JS-LODASH-1018905"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGWEBJARSNPM-1074893"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGWEBJARSBOWERGITHUBLODASH-1074895"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGWEBJARSBOWER-1074892"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGWEBJARS-1074894"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGFUJIONWEBJARS-1074896"
+          },
+          {
+            "type": "WEB",
+            "url": "https://security.netapp.com/advisory/ntap-20210312-0006"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/rubysec/ruby-advisory-db/blob/master/gems/lodash-rails/CVE-2020-28500.yml"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/blob/npm/trimEnd.js%23L8"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/lodash/lodash"
+          },
+          {
+            "type": "WEB",
+            "url": "https://cert-portal.siemens.com/productcert/pdf/ssa-637483.pdf"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "Regular Expression Denial of Service (ReDoS) in lodash"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2021/05/GHSA-35jh-r3h4-6jhm/GHSA-35jh-r3h4-6jhm.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash",
+              "purl": "pkg:npm/lodash"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "4.17.21"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2021/05/GHSA-35jh-r3h4-6jhm/GHSA-35jh-r3h4-6jhm.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash-es",
+              "purl": "pkg:npm/lodash-es"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "4.17.21"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2021/05/GHSA-35jh-r3h4-6jhm/GHSA-35jh-r3h4-6jhm.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.template",
+              "purl": "pkg:npm/lodash.template"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "last_affected": "4.5.0"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2021/05/GHSA-35jh-r3h4-6jhm/GHSA-35jh-r3h4-6jhm.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash-template",
+              "purl": "pkg:npm/lodash-template"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "last_affected": "1.0.0"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2021/05/GHSA-35jh-r3h4-6jhm/GHSA-35jh-r3h4-6jhm.json"
+            },
+            "package": {
+              "ecosystem": "RubyGems",
+              "name": "lodash-rails",
+              "purl": "pkg:gem/lodash-rails"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "fixed": "4.17.21"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "0.10.0",
+              "0.7.0",
+              "0.8.1",
+              "0.8.2",
+              "0.9.0",
+              "0.9.1",
+              "0.9.2",
+              "1.0.0.rc.1",
+              "1.0.0.rc.2",
+              "1.0.0.rc.3",
+              "1.0.1",
+              "1.1.0",
+              "1.1.1",
+              "1.2.0",
+              "1.2.1",
+              "1.3.1",
+              "2.0.0",
+              "2.1.0",
+              "2.2.0",
+              "2.2.1",
+              "2.3.0",
+              "2.4.0",
+              "2.4.1",
+              "3.1.0",
+              "3.10.0",
+              "3.10.1",
+              "3.2.0",
+              "3.3.0",
+              "3.3.1",
+              "3.3.1.1",
+              "3.4.0",
+              "3.5.0",
+              "3.6.0",
+              "3.7.0",
+              "3.9.3",
+              "4.0.0",
+              "4.11.2",
+              "4.12.0",
+              "4.13.1",
+              "4.14.1",
+              "4.15.0",
+              "4.16.1",
+              "4.16.3",
+              "4.16.4",
+              "4.16.6",
+              "4.17.10",
+              "4.17.11",
+              "4.17.14",
+              "4.17.15",
+              "4.17.2",
+              "4.17.4",
+              "4.17.5",
+              "4.3.0",
+              "4.5.1",
+              "4.6.1"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2021-23337"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-77",
+            "CWE-94"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2021-03-31T23:59:26Z",
+          "nvd_published_at": "2021-02-15T13:15:00Z",
+          "severity": "HIGH"
+        },
+        "details": "`lodash` versions prior to 4.17.21 are vulnerable to Command Injection via the template function.",
+        "id": "GHSA-35jh-r3h4-6jhm",
+        "modified": "2026-10-17T02:55:38.085813876Z",
+        "published": "2021-05-06T16:05:51Z",
+        "references": [
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2021-23337"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/commit/3469357cff396a26c363f8c1b5a91dde28ba4b1c"
+          },
+          {
+            "type": "WEB",
+            "url": "https://www.oracle.com/security-alerts/cpuoct2021.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://www.oracle.com/security-alerts/cpujul2022.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://www.oracle.com/security-alerts/cpujan2022.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://www.oracle.com//security-alerts/cpujul2021.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JS-LODASH-1040724"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGWEBJARSNPM-1074929"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGWEBJARSBOWERGITHUBLODASH-1074931"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGWEBJARSBOWER-1074928"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGWEBJARS-1074930"
+          },
+          {
+            "type": "WEB",
+            "url": "https://snyk.io/vuln/SNYK-JAVA-ORGFUJIONWEBJARS-1074932"
+          },
+          {
+            "type": "WEB",
+            "url": "https://security.netapp.com/advisory/ntap-20210312-0006"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/rubysec/ruby-advisory-db/blob/master/gems/lodash-rails/CVE-2021-23337.yml"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/blob/ddfd9b11a0126db2302cb70ec9973b66baec0975/lodash.js#L14851"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/lodash/lodash"
+          },
+          {
+            "type": "WEB",
+            "url": "https://cert-portal.siemens.com/productcert/pdf/ssa-637483.pdf"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "Command Injection in lodash"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/07/GHSA-p6mc-m468-83gw/GHSA-p6mc-m468-83gw.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash",
+              "purl": "pkg:npm/lodash"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "3.7.0"
+                  },
+                  {
+                    "fixed": "4.17.19"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/07/GHSA-p6mc-m468-83gw/GHSA-p6mc-m468-83gw.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash-es",
+              "purl": "pkg:npm/lodash-es"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "3.7.0"
+                  },
+                  {
+                    "fixed": "4.17.20"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/07/GHSA-p6mc-m468-83gw/GHSA-p6mc-m468-83gw.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.pick",
+              "purl": "pkg:npm/lodash.pick"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "last_affected": "4.4.0"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/07/GHSA-p6mc-m468-83gw/GHSA-p6mc-m468-83gw.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.set",
+              "purl": "pkg:npm/lodash.set"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "3.7.0"
+                  },
+                  {
+                    "last_affected": "4.3.2"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/07/GHSA-p6mc-m468-83gw/GHSA-p6mc-m468-83gw.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.setwith",
+              "purl": "pkg:npm/lodash.setwith"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "last_affected": "4.3.2"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/07/GHSA-p6mc-m468-83gw/GHSA-p6mc-m468-83gw.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.update",
+              "purl": "pkg:npm/lodash.update"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "last_affected": "4.10.2"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/07/GHSA-p6mc-m468-83gw/GHSA-p6mc-m468-83gw.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.updatewith",
+              "purl": "pkg:npm/lodash.updatewith"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "0"
+                  },
+                  {
+                    "last_affected": "4.10.2"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/07/GHSA-p6mc-m468-83gw/GHSA-p6mc-m468-83gw.json"
+            },
+            "package": {
+              "ecosystem": "RubyGems",
+              "name": "lodash-rails",
+              "purl": "pkg:gem/lodash-rails"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "3.7.0"
+                  },
+                  {
+                    "fixed": "4.17.19"
+                  }
+                ],
+                "type": "ECOSYSTEM"
+              }
+            ],
+            "versions": [
+              "3.10.0",
+              "3.10.1",
+              "3.7.0",
+              "3.9.3",
+              "4.0.0",
+              "4.11.2",
+              "4.12.0",
+              "4.13.1",
+              "4.14.1",
+              "4.15.0",
+              "4.16.1",
+              "4.16.3",
+              "4.16.4",
+              "4.16.6",
+              "4.17.10",
+              "4.17.11",
+              "4.17.14",
+              "4.17.15",
+              "4.17.2",
+              "4.17.4",
+              "4.17.5",
+              "4.3.0",
+              "4.5.1",
+              "4.6.1"
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2020-8203"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-1321",
+            "CWE-770"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2020-07-15T19:14:58Z",
+          "nvd_published_at": "2020-07-15T17:15:00Z",
+          "severity": "HIGH"
+        },
+        "details": "Versions of lodash prior to 4.17.19 are vulnerable to Prototype Pollution. The functions `pick`, `set`, `setWith`, `update`, `updateWith`, and `zipObjectDeep` allow a malicious user to modify the prototype of Object if the property identifiers are user-supplied. Being affected by this issue requires manipulating objects based on user-provided property values or arrays.\n\nThis vulnerability causes the addition or modification of an existing property that will exist on all objects and may lead to Denial of Service or Code Execution under specific circumstances.",
+        "id": "GHSA-p6mc-m468-83gw",
+        "modified": "2025-08-12T21:56:17.174859Z",
+        "published": "2020-07-15T19:15:48Z",
+        "references": [
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2020-8203"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/issues/4744"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/issues/4874"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/github/advisory-database/pull/2884"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/commit/c84fe82760fb2d3e03a63379b297a1cc1a2fce12"
+          },
+          {
+            "type": "WEB",
+            "url": "https://hackerone.com/reports/712065"
+          },
+          {
+            "type": "WEB",
+            "url": "https://hackerone.com/reports/864701"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/lodash/lodash"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/wiki/Changelog#v41719"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/rubysec/ruby-advisory-db/blob/master/gems/lodash-rails/CVE-2020-8203.yml"
+          },
+          {
+            "type": "WEB",
+            "url": "https://security.netapp.com/advisory/ntap-20200724-0006"
+          },
+          {
+            "type": "WEB",
+            "url": "https://web.archive.org/web/20210914001339/https://github.com/lodash/lodash/issues/4744"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:H",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "Prototype Pollution in lodash"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "last_known_affected_version_range": "<= 4.17.23",
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/04/GHSA-r5fr-rjxr-66jc/GHSA-r5fr-rjxr-66jc.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash",
+              "purl": "pkg:npm/lodash"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.18.0"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "last_known_affected_version_range": "<= 4.17.23",
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/04/GHSA-r5fr-rjxr-66jc/GHSA-r5fr-rjxr-66jc.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash-es",
+              "purl": "pkg:npm/lodash-es"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.18.0"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "last_known_affected_version_range": "<= 4.17.23",
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/04/GHSA-r5fr-rjxr-66jc/GHSA-r5fr-rjxr-66jc.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash-amd",
+              "purl": "pkg:npm/lodash-amd"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.18.0"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/04/GHSA-r5fr-rjxr-66jc/GHSA-r5fr-rjxr-66jc.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.template",
+              "purl": "pkg:npm/lodash.template"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.18.0"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2026-4800"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-94"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2026-04-01T23:51:12Z",
+          "nvd_published_at": "2026-03-31T20:16:29Z",
+          "severity": "HIGH"
+        },
+        "details": "### Impact\n\nThe fix for [CVE-2021-23337](https://github.com/advisories/GHSA-35jh-r3h4-6jhm) added validation for the `variable` option in `_.template` but did not apply the same validation to `options.imports` key names. Both paths flow into the same `Function()` constructor sink.\n\nWhen an application passes untrusted input as `options.imports` key names, an attacker can inject default-parameter expressions that execute arbitrary code at template compilation time.\n\nAdditionally, `_.template` uses `assignInWith` to merge imports, which enumerates inherited properties via `for..in`. If `Object.prototype` has been polluted by any other vector, the polluted keys are copied into the imports object and passed to `Function()`.\n\n### Patches\n\nUsers should upgrade to version 4.18.0.\n\nThe fix applies two changes:\n1. Validate `importsKeys` against the existing `reForbiddenIdentifierChars` regex (same check already used for the `variable` option)\n2. Replace `assignInWith` with `assignWith` when merging imports, so only own properties are enumerated\n\n### Workarounds\n\nDo not pass untrusted input as key names in `options.imports`. Only use developer-controlled, static key names.",
+        "id": "GHSA-r5fr-rjxr-66jc",
+        "modified": "2026-10-17T02:56:15.633068434Z",
+        "published": "2026-04-01T23:51:12Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/security/advisories/GHSA-r5fr-rjxr-66jc"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-4800"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/commit/3469357cff396a26c363f8c1b5a91dde28ba4b1c"
+          },
+          {
+            "type": "WEB",
+            "url": "https://cna.openjsf.org/security-advisories.html"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/lodash/lodash"
+          }
+        ],
+        "schema_version": "1.9.0",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "type": "CVSS_V3"
+          }
+        ],
+        "summary": "lodash vulnerable to Code Injection via `_.template` imports key names"
+      },
+      {
+        "affected": [
+          {
+            "database_specific": {
+              "last_known_affected_version_range": "<= 4.17.22",
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/01/GHSA-xxjr-mmjv-4gpg/GHSA-xxjr-mmjv-4gpg.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash",
+              "purl": "pkg:npm/lodash"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.17.23"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "last_known_affected_version_range": "<= 4.17.22",
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/01/GHSA-xxjr-mmjv-4gpg/GHSA-xxjr-mmjv-4gpg.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash-amd",
+              "purl": "pkg:npm/lodash-amd"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.17.23"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/01/GHSA-xxjr-mmjv-4gpg/GHSA-xxjr-mmjv-4gpg.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash-es",
+              "purl": "pkg:npm/lodash-es"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.17.23"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/01/GHSA-xxjr-mmjv-4gpg/GHSA-xxjr-mmjv-4gpg.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.omit",
+              "purl": "pkg:npm/lodash.omit"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.18.0"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          },
+          {
+            "database_specific": {
+              "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/01/GHSA-xxjr-mmjv-4gpg/GHSA-xxjr-mmjv-4gpg.json"
+            },
+            "package": {
+              "ecosystem": "npm",
+              "name": "lodash.unset",
+              "purl": "pkg:npm/lodash.unset"
+            },
+            "ranges": [
+              {
+                "events": [
+                  {
+                    "introduced": "4.0.0"
+                  },
+                  {
+                    "fixed": "4.18.0"
+                  }
+                ],
+                "type": "SEMVER"
+              }
+            ]
+          }
+        ],
+        "aliases": [
+          "CVE-2025-13465"
+        ],
+        "database_specific": {
+          "cwe_ids": [
+            "CWE-1321"
+          ],
+          "github_reviewed": true,
+          "github_reviewed_at": "2026-01-21T23:01:22Z",
+          "nvd_published_at": "2026-01-21T20:16:05Z",
+          "severity": "MODERATE"
+        },
+        "details": "### Impact\n\nThe `_.unset`, `_.omit`, and `_.pullAt` functions are vulnerable to prototype pollution. An attacker can pass crafted paths which cause Lodash to delete methods from global prototypes.\n\nThe issue permits deletion of properties but does not allow overwriting their original behavior.\n\n### Patches\n\nThe issue is patched from 4.17.23 to 4.18.0 depending on the package: `lodash`, `lodash-es`, and `lodash-amd` in 4.17.23, and the standalone `lodash.unset` and `lodash.omit` packages in 4.18.0.\n\n### Workarounds\n\nNone. Upgrade to the patched version.",
+        "id": "GHSA-xxjr-mmjv-4gpg",
+        "modified": "2026-11-04T03:15:10.832238351Z",
+        "published": "2026-01-21T23:01:22Z",
+        "references": [
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/security/advisories/GHSA-xxjr-mmjv-4gpg"
+          },
+          {
+            "type": "ADVISORY",
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-13465"
+          },
+          {
+            "type": "WEB",
+            "url": "https://github.com/lodash/lodash/commit/edadd452146f7e4bad4ea684e955708931d84d81"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:41941"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:41928"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:41064"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:40984"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:40945"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:40138"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:40118"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3962"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3960"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3958"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3884"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3874"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3870"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3869"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3825"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3782"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3710"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:36882"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:36651"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:34608"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3422"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:34100"
+          },
+          {
+            "type": "WEB",
+            "url": "https://security.access.redhat.com/data/csaf/v2/vex/2025/cve-2025-13465.json"
+          },
+          {
+            "type": "PACKAGE",
+            "url": "https://github.com/lodash/lodash"
+          },
+          {
+            "type": "WEB",
+            "url": "https://cna.openjsf.org/security-advisories.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://cert-portal.siemens.com/productcert/html/ssa-253495.html"
+          },
+          {
+            "type": "WEB",
+            "url": "https://bugzilla.redhat.com/show_bug.cgi?id=2431740"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/security/cve/CVE-2025-13465"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:9848"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:8229"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:8218"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:6567"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:6497"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:6288"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:6192"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:57487"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:5636"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:5633"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:4782"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:4630"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:4467"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:4466"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:4423"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:41944"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:24331"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:21658"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2149"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2148"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2147"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2145"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2119"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2078"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:20088"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:20042"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:19712"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:18868"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:18480"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:1845"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:17469"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:15091"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:14871"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:14870"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:14774"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:13829"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:13548"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:13542"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:11414"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:33371"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:33154"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:3087"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2990"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2984"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2926"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2900"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2819"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2818"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2817"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2816"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2694"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2675"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2672"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2661"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2651"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:25089"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2484"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2469"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2465"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2462"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2452"
+          },
+          {
+            "type": "WEB",
+            "url": "https://access.redhat.com/errata/RHSA-2026:2438"
+          }
+        ],
+        "schema_version": "1.9.2",
+        "severity": [
+          {
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L",
+            "type": "CVSS_V3"
+          },
+          {
+            "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:L/VA:L/SC:H/SI:H/SA:H/E:P",
+            "type": "CVSS_V4"
+          }
+        ],
+        "summary": "Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions"
+      }
+    ]
+  }
+}
