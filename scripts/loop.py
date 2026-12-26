@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -20,9 +21,27 @@ import subprocess
 import sys
 import time
 from typing import Any, Callable, Iterator
+from urllib.parse import unquote, urlparse
 from zoneinfo import ZoneInfo
 
 import yaml
+
+try:
+    from rich.console import Console
+    from rich.markdown import Markdown
+    from rich.panel import Panel
+    from rich.rule import Rule
+    from rich.table import Table
+    from rich.text import Text
+    HAS_RICH = True
+except ImportError:
+    Console = None  # type: ignore[assignment]
+    Markdown = None  # type: ignore[assignment]
+    Panel = None  # type: ignore[assignment]
+    Rule = None  # type: ignore[assignment]
+    Table = None  # type: ignore[assignment]
+    Text = None  # type: ignore[assignment]
+    HAS_RICH = False
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -460,6 +479,194 @@ def _require_evals_only_state(
         )
 
 
+def _render_rich(renderable: Any, *, print_fn: Callable[[str], None]) -> str:
+    """Render a Rich renderable to a string without ever interpreting markup."""
+    use_color = print_fn is print and sys.stdout.isatty()
+    width = max(100, shutil.get_terminal_size(fallback=(100, 24)).columns)
+    buf = io.StringIO()
+    console = Console(
+        file=buf,
+        force_terminal=use_color,
+        no_color=not use_color,
+        markup=False,
+        highlight=False,
+        width=width,
+    )
+    console.print(renderable)
+    return buf.getvalue().rstrip("\r\n")
+
+
+def _print_literal(text: str, print_fn: Callable[[str], None]) -> None:
+    """Print untrusted or external text literally, never as Rich markup."""
+    print_fn(text)
+
+
+def _print_step(number: int, name: str, print_fn: Callable[[str], None], *, total: int = 7) -> None:
+    """Print a single numbered heading before a loop stage."""
+    heading = f"Step {number} of {total}: {name}"
+    if HAS_RICH:
+        print_fn(_render_rich(Rule(Text(heading, style="bold cyan"), align="left"), print_fn=print_fn))
+    else:
+        print_fn(f"\n== {heading} ==")
+
+
+def _print_panel(
+    title: str,
+    body: str,
+    print_fn: Callable[[str], None],
+    *,
+    style: str = "cyan",
+) -> None:
+    """Print a titled panel with literal text content (no Rich markup parsing)."""
+    if HAS_RICH:
+        panel = Panel(
+            Text(body),
+            title=Text(title, style=f"bold {style}"),
+            title_align="left",
+            border_style=style,
+        )
+        print_fn(_render_rich(panel, print_fn=print_fn))
+    else:
+        bar = "-" * max(len(title) + 8, 40)
+        print_fn(f"\n--- {title} ---\n{body}\n{bar}")
+
+
+def _print_table(
+    title: str,
+    columns: list[str],
+    rows: list[list[str]],
+    print_fn: Callable[[str], None],
+) -> None:
+    """Print a small table using Rich when installed, or aligned plain text otherwise."""
+    if HAS_RICH:
+        table = Table(title=Text(title, style="bold"), title_justify="left")
+        for idx, col in enumerate(columns):
+            table.add_column(Text(col), justify="right" if idx > 0 else "left")
+        for row in rows:
+            table.add_row(*[Text(cell) for cell in row])
+        print_fn(_render_rich(table, print_fn=print_fn))
+    else:
+        widths = [max(len(col), *(len(r[i]) for r in rows)) if rows else len(col) for i, col in enumerate(columns)]
+        lines = [title]
+        header = "  ".join(col.ljust(widths[i]) if i == 0 else col.rjust(widths[i]) for i, col in enumerate(columns))
+        sep = "  ".join("-" * widths[i] for i in range(len(columns)))
+        lines.extend([header, sep])
+        for r in rows:
+            lines.append("  ".join(r[i].ljust(widths[i]) if i == 0 else r[i].rjust(widths[i]) for i in range(len(columns))))
+        print_fn("\n".join(lines))
+
+
+def _short_name_from_file_url(url: str) -> str:
+    parsed = urlparse(url)
+    path_str = unquote(parsed.path or "").replace("\\", "/").rstrip("/")
+    if not path_str:
+        return url
+    return path_str.rsplit("/", 1)[-1] or path_str
+
+
+def shorten_file_links(text: str) -> str:
+    """Rewrite file:/// links in Markdown or plain text to short file names."""
+    def _replace_md_link(match: re.Match[str]) -> str:
+        label = match.group(1).strip()
+        url = match.group(2)
+        if not label or label.startswith("file://") or re.match(r"^[A-Za-z]:[/\\]", label) or label.startswith("/"):
+            return _short_name_from_file_url(url)
+        return label
+
+    out = re.sub(r"\[([^\]]*)\]\((file://[^\s)]+)\)", _replace_md_link, text)
+
+    def _replace_bare_url(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        trimmed = raw.rstrip(".,;:")
+        suffix = raw[len(trimmed):]
+        return _short_name_from_file_url(trimmed) + suffix
+
+    return re.sub(r"file:///[^\s)>\]\"'`]+", _replace_bare_url, out)
+
+
+def _print_markdown(md_text: str, print_fn: Callable[[str], None]) -> None:
+    """Render Markdown plan text with short file links (plain text without Rich)."""
+    shortened = shorten_file_links(md_text)
+    if HAS_RICH:
+        print_fn(_render_rich(Markdown(shortened), print_fn=print_fn))
+    else:
+        print_fn(shortened)
+
+
+def normalize_plan_choice(raw: str) -> str | None:
+    """Parse go/change/stop choice (ignoring case/spaces; accepts g/c/s)."""
+    return {
+        "go": "go",
+        "g": "go",
+        "change": "change",
+        "c": "change",
+        "stop": "stop",
+        "s": "stop",
+    }.get(raw.strip().lower())
+
+
+def normalize_yes_no(raw: str) -> bool | None:
+    """Parse yes/no choice (ignoring case/spaces; accepts y/n). Never guesses."""
+    val = raw.strip().lower()
+    if val in ("yes", "y"):
+        return True
+    if val in ("no", "n"):
+        return False
+    return None
+
+
+def format_pytest_pass_line(output: str) -> str:
+    """Return a concise one-line summary for a passing pytest run."""
+    m_passed = re.search(r"\b(\d+)\s+passed\b", output)
+    if not m_passed:
+        return "All tests passed"
+    passed = int(m_passed.group(1))
+    word = "test" if passed == 1 else "tests"
+    m_skipped = re.search(r"\b(\d+)\s+skipped\b", output)
+    if m_skipped:
+        skipped = int(m_skipped.group(1))
+        return f"{passed} {word} passed, {skipped} skipped"
+    return f"{passed} {word} passed"
+
+
+def format_eval_line(line: str) -> str | None:
+    """Format one eval output line for screen display, or None to hide it."""
+    if line.startswith("[done] "):
+        m = re.match(
+            r"^\[done\]\s+(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*trial\s+(\d+)\s*\|\s*"
+            r"tp=(\d+)\s+fp=(\d+)\s+miss=(\d+)",
+            line,
+        )
+        if m:
+            task_id, _model, variant, trial, tp_s, fp_s, miss_s = m.groups()
+            fp = int(fp_s)
+            alarm_word = "false alarm" if fp == 1 else "false alarms"
+            return f"{task_id} ({variant}, trial {trial}): {tp_s} found, {miss_s} missed, {fp} {alarm_word}"
+        return line
+    if line.startswith((
+        "[error]",
+        "[413]",
+        "[daily_limit]",
+        "Error:",
+        "Warning:",
+        "Failed runs",
+        "  - ",
+        "Interrupted",
+        "Resume later",
+        "Skipping provider",
+        "  Skipping remaining",
+    )):
+        return line
+    return None
+
+
+def _append_agy_log(log_path: Path, header: str, content: str) -> None:
+    """Append agy diagnostic output to results/loop/NAME/agy.log."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as fh:
+        fh.write(f"=== {header} ===\n{content.rstrip()}\n\n")
+
+
 def _call_agy(
     agy_path: str,
     *,
@@ -468,6 +675,7 @@ def _call_agy(
     run_fn: Callable[..., subprocess.CompletedProcess[str]],
     repo_root: Path,
     print_fn: Callable[[str], None],
+    log_path: Path | None = None,
 ) -> tuple[dict[str, Any], str]:
     short_prompt = f"Read {prompt_file.as_posix()} and follow the instructions inside."
     cmd = [
@@ -482,14 +690,21 @@ def _call_agy(
         short_prompt,
     ]
     res = run_fn(cmd, cwd=repo_root, stdin_devnull=True)
-    if res.stderr:
-        print_fn(res.stderr.rstrip("\r\n"))
+    if res.stderr and log_path is not None:
+        _append_agy_log(log_path, f"agy {mode} stderr", res.stderr)
     if res.returncode != 0:
+        if res.stderr:
+            _print_literal(res.stderr.rstrip("\r\n"), print_fn)
         raise LoopError(
             f"agy exited with code {res.returncode}.",
             "Inspect agy stderr above, fix the problem, and rerun.",
         )
-    return parse_agy_response(res.stdout, res.stderr)
+    try:
+        return parse_agy_response(res.stdout, res.stderr)
+    except LoopError:
+        if res.stderr:
+            _print_literal(res.stderr.rstrip("\r\n"), print_fn)
+        raise
 
 
 def _check_build_changes(
@@ -533,21 +748,90 @@ def _check_build_changes(
     return sorted(dict.fromkeys(changed))
 
 
-def _collect_full_diff(
+def _parse_unified_diff_stats(diff_text: str) -> list[tuple[str, int, int]]:
+    """Count added and removed lines per file from `git diff` output."""
+    stats: list[tuple[str, int, int]] = []
+    cur_file: str | None = None
+    added = 0
+    removed = 0
+    in_hunk = False
+
+    def _flush() -> None:
+        if cur_file is not None:
+            stats.append((cur_file, added, removed))
+
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            _flush()
+            in_hunk = False
+            added = 0
+            removed = 0
+            m = re.match(r'^diff --git (?:"?a/(.+?)"?) (?:"?b/(.+?)"?)$', line)
+            cur_file = m.group(2) if m else line[len("diff --git "):].strip()
+            continue
+        if cur_file is None:
+            continue
+        if line.startswith("@@ ") or line == "@@":
+            in_hunk = True
+            continue
+        if in_hunk:
+            if line.startswith("+"):
+                added += 1
+            elif line.startswith("-"):
+                removed += 1
+        else:
+            if line.startswith((
+                "+++ ",
+                "--- ",
+                "index ",
+                "old mode ",
+                "new mode ",
+                "new file mode ",
+                "deleted file mode ",
+                "similarity index ",
+                "dissimilarity index ",
+                "rename from ",
+                "rename to ",
+                "copy from ",
+                "copy to ",
+                "Binary files ",
+            )):
+                continue
+            if line.startswith("+"):
+                added += 1
+            elif line.startswith("-"):
+                removed += 1
+    _flush()
+    return stats
+
+
+def _build_diff_and_stats(
     run_fn: Callable[..., subprocess.CompletedProcess[str]],
     repo_root: Path,
-) -> str:
+) -> tuple[str, list[tuple[str, int, int]]]:
     diff_res = run_fn(["git", "diff"], cwd=repo_root)
     status_res = run_fn(GIT_STATUS_CMD, cwd=repo_root)
     parts: list[str] = []
+    stats: list[tuple[str, int, int]] = []
     if diff_res.stdout.strip():
-        parts.append(diff_res.stdout.rstrip("\n"))
+        diff_body = diff_res.stdout.rstrip("\n")
+        parts.append(diff_body)
+        stats.extend(_parse_unified_diff_stats(diff_body))
     for rel in parse_untracked_paths(status_res.stdout):
         full = repo_root / rel
         if full.is_file():
             content = full.read_text(encoding="utf-8", errors="replace")
             parts.append(f"=== New file: {rel} ===\n{content.rstrip()}")
-    return "\n\n".join(parts)
+            stats.append((rel, len(content.splitlines()), 0))
+    return "\n\n".join(parts), stats
+
+
+def _collect_full_diff(
+    run_fn: Callable[..., subprocess.CompletedProcess[str]],
+    repo_root: Path,
+) -> str:
+    diff_text, _ = _build_diff_and_stats(run_fn, repo_root)
+    return diff_text
 
 
 def run_loop(
@@ -580,11 +864,13 @@ def run_loop(
     if stream_fn is None:
         stream_fn = lambda cmd, cwd, pf: _default_stream(cmd, cwd=cwd, print_fn=pf)
 
+    agy_log_path = loop_dir / "agy.log"
     try:
         if skip_to_evals:
             _require_evals_only_state(run_fn, repo_root, [report_rel, *out_csvs])
         else:
             # --- Step 1: CHECK ---
+            _print_step(1, "Check", print_fn)
             _require_clean_and_main(run_fn, repo_root)
             agy_path = which_fn("agy")
             if not agy_path:
@@ -593,16 +879,18 @@ def run_loop(
                     "Install agy or add it to PATH, then rerun.",
                 )
             usage_res = run_fn([agy_path, "usage"], cwd=repo_root, stdin_devnull=True)
-            if usage_res.returncode == 0 and usage_res.stdout.strip():
-                print_fn(usage_res.stdout.strip())
-            elif usage_res.stderr.strip():
-                print_fn(usage_res.stderr.strip())
+            usage_combined = "\n".join(p.strip() for p in (usage_res.stdout or "", usage_res.stderr or "") if p and p.strip())
+            if usage_combined:
+                _append_agy_log(agy_log_path, "agy usage", usage_combined)
+            if usage_res.returncode != 0 and usage_combined:
+                _print_literal(usage_combined, print_fn)
 
             # --- Steps 2 & 3: PLAN + PREDICT ---
             feedback = ""
             prediction = ""
             plan_text = ""
             while True:
+                _print_step(2, "Plan", print_fn)
                 plan_prompt_path = loop_dir / "plan_prompt.md"
                 feedback_block = f"\n\n## User Feedback on Previous Plan\n{feedback}\n" if feedback else ""
                 plan_prompt_path.write_text(
@@ -624,9 +912,10 @@ def run_loop(
                     run_fn=run_fn,
                     repo_root=repo_root,
                     print_fn=print_fn,
+                    log_path=agy_log_path,
                 )
                 (loop_dir / "plan.md").write_text(plan_text, encoding="utf-8")
-                print_fn("\n=== PLAN ===\n" + plan_text + "\n")
+                _print_markdown(plan_text, print_fn)
 
                 status_after_plan = run_fn(GIT_STATUS_CMD, cwd=repo_root)
                 if status_after_plan.returncode != 0:
@@ -641,31 +930,55 @@ def run_loop(
                     )
 
                 if not prediction:
+                    _print_step(3, "Predict", print_fn)
+                    _print_panel(
+                        "Question: Predict",
+                        "What result do you expect and why?\nAllowed: any non-empty text",
+                        print_fn,
+                        style="yellow",
+                    )
                     while not prediction:
-                        ans = input_fn("What result do you expect and why? ").strip()
+                        ans = input_fn("Your prediction: ").strip()
                         if ans:
                             prediction = ans
                             (loop_dir / "prediction.txt").write_text(prediction + "\n", encoding="utf-8")
                         else:
-                            print_fn("Please enter a non-empty prediction.")
+                            _print_literal("Please enter a non-empty prediction.", print_fn)
 
-                choice = ""
-                while choice not in {"go", "change", "stop"}:
-                    choice = input_fn("Choose next step (go / change / stop): ").strip().lower()
+                _print_panel(
+                    "Question: Next Step",
+                    "Approve the plan, ask for changes, or stop?\nAllowed: go (g), change (c), stop (s)",
+                    print_fn,
+                    style="yellow",
+                )
+                choice: str | None = None
+                while choice is None:
+                    choice = normalize_plan_choice(input_fn("Choose next step (go / change / stop): "))
+                    if choice is None:
+                        _print_literal("Unrecognised answer. Please enter go (g), change (c), or stop (s).", print_fn)
                 if choice == "stop":
                     raise LoopError(
                         "Stopped by user after PLAN/PREDICT.",
                         "Edit the job file if needed and rerun when ready.",
                     )
                 if choice == "change":
+                    _print_panel(
+                        "Question: Plan Feedback",
+                        "What should change in the revised plan?\nAllowed: any non-empty text",
+                        print_fn,
+                        style="yellow",
+                    )
                     fb = ""
                     while not fb:
                         fb = input_fn("Enter feedback for the revised plan: ").strip()
+                        if not fb:
+                            _print_literal("Please enter non-empty feedback.", print_fn)
                     feedback = fb
                     continue
                 break
 
             # --- Step 4: BUILD ---
+            _print_step(4, "Build", print_fn)
             head_before_res = run_fn(["git", "rev-parse", "HEAD"], cwd=repo_root)
             if head_before_res.returncode != 0:
                 raise LoopError(
@@ -690,13 +1003,17 @@ def run_loop(
                 run_fn=run_fn,
                 repo_root=repo_root,
                 print_fn=print_fn,
+                log_path=agy_log_path,
             )
             changed_files = _check_build_changes(run_fn, repo_root, head_before, job.files)
 
             pytest_res = run_fn([sys.executable, "-m", "pytest"], cwd=repo_root)
             pytest_out = (pytest_res.stdout or "") + (pytest_res.stderr or "")
             (loop_dir / "pytest.txt").write_text(pytest_out, encoding="utf-8")
-            print_fn(pytest_out.rstrip("\r\n"))
+            if pytest_res.returncode == 0:
+                _print_literal(format_pytest_pass_line(pytest_out), print_fn)
+            else:
+                _print_literal(pytest_out.rstrip("\r\n"), print_fn)
 
             if pytest_res.returncode != 0:
                 fix_prompt_path = loop_dir / "fix_prompt.md"
@@ -717,14 +1034,17 @@ def run_loop(
                     run_fn=run_fn,
                     repo_root=repo_root,
                     print_fn=print_fn,
+                    log_path=agy_log_path,
                 )
                 changed_files = _check_build_changes(run_fn, repo_root, head_before, job.files)
 
                 pytest_res = run_fn([sys.executable, "-m", "pytest"], cwd=repo_root)
                 pytest_out = (pytest_res.stdout or "") + (pytest_res.stderr or "")
                 (loop_dir / "pytest_retry.txt").write_text(pytest_out, encoding="utf-8")
-                print_fn(pytest_out.rstrip("\r\n"))
-                if pytest_res.returncode != 0:
+                if pytest_res.returncode == 0:
+                    _print_literal(format_pytest_pass_line(pytest_out), print_fn)
+                else:
+                    _print_literal(pytest_out.rstrip("\r\n"), print_fn)
                     raise LoopError(
                         "pytest still failed after one fix attempt.",
                         AFTER_BUILD_NEXT_STEP,
@@ -734,10 +1054,20 @@ def run_loop(
                 pytest_result = "passed"
 
             # --- Step 5: LEARN ---
-            diff_text = _collect_full_diff(run_fn, repo_root)
+            _print_step(5, "Learn", print_fn)
+            diff_text, diff_stats = _build_diff_and_stats(run_fn, repo_root)
             diff_path = loop_dir / "diff.txt"
             diff_path.write_text(diff_text, encoding="utf-8")
-            print_fn("\n=== DIFF ===\n" + diff_text + "\n")
+            if diff_stats:
+                _print_table(
+                    "Changed files",
+                    ["File", "Added", "Removed"],
+                    [[rel, f"+{added}", f"-{removed}"] for rel, added, removed in diff_stats],
+                    print_fn,
+                )
+            else:
+                _print_literal("No diff lines found.", print_fn)
+            _print_literal(f"Full diff saved to: {diff_path.as_posix()}", print_fn)
 
             learn_prompt_path = loop_dir / "learn_prompt.md"
             learn_prompt_path.write_text(
@@ -753,6 +1083,7 @@ def run_loop(
                 run_fn=run_fn,
                 repo_root=repo_root,
                 print_fn=print_fn,
+                log_path=agy_log_path,
             )
             (loop_dir / "learn_response.txt").write_text(learn_raw, encoding="utf-8")
             try:
@@ -774,6 +1105,7 @@ def run_loop(
                     run_fn=run_fn,
                     repo_root=repo_root,
                     print_fn=print_fn,
+                    log_path=agy_log_path,
                 )
                 (loop_dir / "learn_response_retry.txt").write_text(learn_raw_retry, encoding="utf-8")
                 try:
@@ -781,15 +1113,25 @@ def run_loop(
                 except LoopError as exc:
                     raise LoopError(exc.reason, AFTER_BUILD_NEXT_STEP) from exc
 
-            print_fn("\n=== LEARN ===\n" + quiz["question"])
+            _print_panel(
+                "Question: Quiz",
+                f"{quiz['question']}\nAllowed: any non-empty text",
+                print_fn,
+                style="yellow",
+            )
             user_answer = ""
             while not user_answer:
                 ans = input_fn("Your answer: ").strip()
                 if ans:
                     user_answer = ans
                 else:
-                    print_fn("Please enter a non-empty answer.")
-            print_fn(f"\nAnswer: {quiz['answer']}\nExplanation: {quiz['explanation']}\n")
+                    _print_literal("Please enter a non-empty answer.", print_fn)
+            _print_panel(
+                "Quiz Answer & Explanation",
+                f"Answer: {quiz['answer']}\n\nExplanation: {quiz['explanation']}",
+                print_fn,
+                style="green",
+            )
 
             date_str = now_fn().astimezone().strftime("%Y-%m-%d")
             append_learning_entry(
@@ -802,8 +1144,18 @@ def run_loop(
                 explanation=quiz["explanation"],
             )
 
-            confirm = input_fn(f"Commit {len(changed_files)} file(s) with message {job.commit_message!r}? (yes/no): ").strip().lower()
-            if confirm != "yes":
+            _print_panel(
+                "Question: Commit",
+                f"Commit {len(changed_files)} file(s) with message {job.commit_message!r}?\nAllowed: yes (y), no (n)",
+                print_fn,
+                style="yellow",
+            )
+            confirm: bool | None = None
+            while confirm is None:
+                confirm = normalize_yes_no(input_fn("Commit? (yes / no): "))
+                if confirm is None:
+                    _print_literal("Unrecognised answer. Please enter yes (y) or no (n).", print_fn)
+            if not confirm:
                 raise LoopError(
                     "Commit skipped because user did not answer 'yes'.",
                     AFTER_BUILD_NEXT_STEP,
@@ -823,13 +1175,28 @@ def run_loop(
                 )
 
         # --- Step 6: EVALS ---
+        _print_step(6, "Evals", print_fn)
         eval_tables: list[str] = []
         with keep_awake_fn():
             for idx, entry in enumerate(job.evals, start=1):
                 cmd = [sys.executable, "-m", "evals.run", *entry]
                 waits = 0
                 while True:
-                    rc, output = stream_fn(cmd, repo_root, print_fn)
+                    show_indented = False
+
+                    def _eval_print(line: str) -> None:
+                        nonlocal show_indented
+                        if line.startswith(("  ", "\t")) and show_indented:
+                            _print_literal(line, print_fn)
+                            return
+                        formatted = format_eval_line(line)
+                        if formatted is not None:
+                            _print_literal(formatted, print_fn)
+                            show_indented = line.startswith(("[daily_limit]", "[error]", "Failed runs"))
+                        else:
+                            show_indented = False
+
+                    rc, output = stream_fn(cmd, repo_root, _eval_print)
                     log_path = loop_dir / f"eval_{idx}.txt"
                     log_path.write_text(output, encoding="utf-8")
 
@@ -851,9 +1218,10 @@ def run_loop(
                         target_la = next_la_midnight_plus_5(now)
                         wait_s = max(0.0, (target_la - now.astimezone(timezone.utc)).total_seconds())
                         restart_local = target_la.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
-                        print_fn(
-                            f"[daily_limit] Waiting until {restart_local} "
-                            f"({wait_s:.0f}s) before retry {waits + 1}/{MAX_LIMIT_WAITS}..."
+                        _print_literal(
+                            f"Daily limit reached. Waiting {wait_s:.0f}s (until {restart_local}) "
+                            f"before retry {waits + 1}/{MAX_LIMIT_WAITS}...",
+                            print_fn,
                         )
                         wait_until(target_la, now_fn=now_fn, sleep_fn=sleep_fn)
                         waits += 1
@@ -864,6 +1232,7 @@ def run_loop(
                     )
 
         # --- Step 7: REPORT ---
+        _print_step(7, "Report", print_fn)
         compare_outputs: list[str] = []
         for idx, entry in enumerate(job.compare, start=1):
             cmd = [sys.executable, str(repo_root / "scripts" / "compare.py"), *entry]
@@ -874,7 +1243,7 @@ def run_loop(
                     f"Compare {idx} failed with exit code {cmp_res.returncode}: {cmp_text.strip()}",
                     "Check the compare arguments and CSV files, then rerun.",
                 )
-            print_fn(cmp_text.rstrip("\r\n"))
+            _print_literal(cmp_text.rstrip("\r\n"), print_fn)
             compare_outputs.append(f"### Compare {idx}: `{' '.join(entry)}`\n\n```\n{cmp_text.strip()}\n```")
 
         commit_res = run_fn(["git", "rev-parse", "--short", "HEAD"], cwd=repo_root)
@@ -909,7 +1278,7 @@ def run_loop(
             )
         staged_res = run_fn(["git", "diff", "--cached", "--quiet", "--", *to_add], cwd=repo_root)
         if staged_res.returncode == 0:
-            print_fn("Report and CSV files have no changes; skipping commit.")
+            _print_literal("Report and CSV files have no changes; skipping commit.", print_fn)
         elif staged_res.returncode == 1:
             commit_msg = f"Add {job.name} results"
             commit_res = run_fn(["git", "commit", "-m", commit_msg], cwd=repo_root)
@@ -925,21 +1294,39 @@ def run_loop(
             )
 
         push_res = run_fn(["git", "push"], cwd=repo_root)
-        if push_res.returncode != 0:
-            print_fn(
+        push_failed = push_res.returncode != 0
+        if push_failed:
+            _print_literal(
                 f"Warning: git push failed (exit {push_res.returncode}): {_format_cmd_output(push_res)}\n"
-                "Your commit is saved locally. Push manually when ready."
+                "Your commit is saved locally. Push manually when ready.",
+                print_fn,
             )
+
+        finished_what = "Evals and report" if skip_to_evals else "Check, plan, predict, build, learn, evals, and report"
+        final_next_step = (
+            "Push the saved commit manually when ready."
+            if push_failed
+            else f"Open {report_rel} to review the results."
+        )
+        _print_panel(
+            "Done",
+            f"Finished: {finished_what}\n"
+            f"Report: {report_rel}\n"
+            f"Next step: {final_next_step}",
+            print_fn,
+            style="green",
+        )
         return 0
     except KeyboardInterrupt:
-        print_fn(
+        _print_literal(
             "Stopped: interrupted by user (Ctrl+C).\n"
             f"Next step: review any local changes, then resume with: "
-            f"python scripts/loop.py {job.path.as_posix()} --evals-only"
+            f"python scripts/loop.py {job.path.as_posix()} --evals-only",
+            print_fn,
         )
         return 130
     except LoopError as exc:
-        print_fn(f"Stopped: {exc.reason}\nNext step: {exc.next_step}")
+        _print_literal(f"Stopped: {exc.reason}\nNext step: {exc.next_step}", print_fn)
         return 1
 
 

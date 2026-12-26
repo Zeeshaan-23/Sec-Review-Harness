@@ -8,3 +8,4 @@ streamlit
 pytest
 httpx
 tzdata
+rich
