@@ -101,11 +101,16 @@ class Finding(_LocationMixin):
     explanation: NonEmptyStr
 
 
+class BugLocation(_LocationMixin):
+    """An additional valid file and line range for a ground-truth bug."""
+
+
 class GroundTruthBug(_LocationMixin):
     """A known vulnerability in a benchmark target."""
 
     id: NonEmptyStr
     vuln_class: VulnClass
+    also_at: list[BugLocation] = Field(default_factory=list)
 
 
 class Task(BaseModel):

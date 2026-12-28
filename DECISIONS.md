@@ -143,3 +143,8 @@
 - Cost and reason: it costs about 2.4 times V4B's tokens (167,749 vs 71,030). Kept anyway because a false alarm costs a person's time to check.
 - Status: the reviewer is now frozen until the held-out test is done.
 - Trade-off (to review): I wrote this prompt after seeing how V4C failed, so a good score on these two apps is weak proof. The held-out apps are the real test.
+
+## Let one ground-truth bug list several valid places (`also_at`)
+- Decision: allow a ground-truth bug to list additional valid file/line places in `also_at`. Matching checks the main location plus all `also_at` places, fixed before the held-out run.
+- Why: I chose this before the held-out run because one root cause can show up in several files.
+- Cost: a hit is slightly easier than on the dev apps.

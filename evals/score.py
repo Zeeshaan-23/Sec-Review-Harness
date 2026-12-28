@@ -8,7 +8,7 @@ from typing import Sequence
 
 from pydantic import BaseModel, Field
 
-from agent.schema import Finding, GroundTruthBug, VulnClass
+from agent.schema import Finding, GroundTruthBug, VulnClass, _LocationMixin
 
 LINE_WINDOW = 5
 
@@ -43,29 +43,34 @@ def _normalize_path(path: str) -> str:
     return PurePosixPath(path.replace("\\", "/")).as_posix()
 
 
+def _bug_places(bug: GroundTruthBug) -> list[_LocationMixin]:
+    """Return a bug's main location plus any additional places in also_at."""
+    return [bug, *bug.also_at]
+
+
 def _overlaps_window(
     finding: Finding,
-    bug: GroundTruthBug,
+    place: _LocationMixin,
     window: int = LINE_WINDOW,
 ) -> bool:
-    """Return True if finding lines overlap bug lines widened by `window` on each side."""
-    window_start = max(1, bug.line_start - window)
-    window_end = bug.line_end + window
+    """Return True if finding lines overlap place lines widened by `window` on each side."""
+    window_start = max(1, place.line_start - window)
+    window_end = place.line_end + window
     return finding.line_start <= window_end and finding.line_end >= window_start
 
 
-def _line_distance(finding: Finding, bug: GroundTruthBug) -> tuple[int, float]:
-    """Return (range_gap, midpoint_distance) between a finding and a ground-truth bug."""
-    if finding.line_end < bug.line_start:
-        gap = bug.line_start - finding.line_end
-    elif bug.line_end < finding.line_start:
-        gap = finding.line_start - bug.line_end
+def _line_distance(finding: Finding, place: _LocationMixin) -> tuple[int, float]:
+    """Return (range_gap, midpoint_distance) between a finding and a bug place."""
+    if finding.line_end < place.line_start:
+        gap = place.line_start - finding.line_end
+    elif place.line_end < finding.line_start:
+        gap = finding.line_start - place.line_end
     else:
         gap = 0
 
     finding_mid = (finding.line_start + finding.line_end) / 2.0
-    bug_mid = (bug.line_start + bug.line_end) / 2.0
-    return (gap, abs(finding_mid - bug_mid))
+    place_mid = (place.line_start + place.line_end) / 2.0
+    return (gap, abs(finding_mid - place_mid))
 
 
 def _compute_precision(tp: int, fp: int, num_findings: int) -> float | None:
@@ -86,18 +91,25 @@ def score(
 ) -> Score:
     """Score predicted findings against ground-truth bugs per docs/SCORING.md."""
     norm_finding_files = [_normalize_path(f.file) for f in findings]
-    norm_bug_files = [_normalize_path(b.file) for b in ground_truth]
+    bug_places_by_idx: list[list[tuple[str, _LocationMixin]]] = [
+        [(_normalize_path(place.file), place) for place in _bug_places(bug)]
+        for bug in ground_truth
+    ]
 
-    # Collect all valid TP candidate pairs and sort by closest line distance first.
+    # Collect all valid TP candidate pairs sorted by smallest line distance across matching places.
     candidates: list[tuple[tuple[int, float], int, int]] = []
     for f_idx, finding in enumerate(findings):
+        f_file = norm_finding_files[f_idx]
         for b_idx, bug in enumerate(ground_truth):
-            if (
-                finding.vuln_class == bug.vuln_class
-                and norm_finding_files[f_idx] == norm_bug_files[b_idx]
-                and _overlaps_window(finding, bug)
-            ):
-                candidates.append((_line_distance(finding, bug), f_idx, b_idx))
+            if finding.vuln_class != bug.vuln_class:
+                continue
+            matching_distances = [
+                _line_distance(finding, place)
+                for p_file, place in bug_places_by_idx[b_idx]
+                if f_file == p_file and _overlaps_window(finding, place)
+            ]
+            if matching_distances:
+                candidates.append((min(matching_distances), f_idx, b_idx))
 
     candidates.sort(key=lambda item: (item[0], item[1], item[2]))
 
@@ -127,32 +139,35 @@ def score(
 
     for f_idx, finding in enumerate(findings):
         vclass = finding.vuln_class
+        f_file = norm_finding_files[f_idx]
         class_counts[vclass]["findings"] += 1
 
         if f_idx in matched_findings:
             continue
 
-        # Duplicate: matches an already-matched bug (same class, file, overlapping window).
+        # Duplicate: matches any place of an already-matched bug (same class, file, overlapping window).
         is_duplicate = any(
             b_idx in matched_bugs
             and finding.vuln_class == ground_truth[b_idx].vuln_class
-            and norm_finding_files[f_idx] == norm_bug_files[b_idx]
-            and _overlaps_window(finding, ground_truth[b_idx])
+            and f_file == p_file
+            and _overlaps_window(finding, place)
             for b_idx in range(len(ground_truth))
+            for p_file, place in bug_places_by_idx[b_idx]
         )
         if is_duplicate:
             duplicates += 1
             class_counts[vclass]["duplicates"] += 1
             continue
 
-        # Near miss: same file + overlapping window (different class), OR same class + file (outside window).
+        # Near miss: matches any place with a different class, OR same class + file outside every window.
         is_near_miss = any(
-            norm_finding_files[f_idx] == norm_bug_files[b_idx]
+            f_file == p_file
             and (
-                _overlaps_window(finding, ground_truth[b_idx])
+                _overlaps_window(finding, place)
                 or finding.vuln_class == ground_truth[b_idx].vuln_class
             )
             for b_idx in range(len(ground_truth))
+            for p_file, place in bug_places_by_idx[b_idx]
         )
         if is_near_miss:
             near_miss += 1

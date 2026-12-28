@@ -47,12 +47,14 @@ The agent must return a JSON list of findings. Anything that doesn't parse into 
 
 ## Match rule
 
-- **True positive:** same `vuln_class`, same `file`, and the cited lines overlap the ground-truth lines widened by 5 on each side.
-- **Near miss:** same file and overlapping lines but a different class, or same class and file but lines outside the window. Counted separately, not as a hit.
-- **Duplicate:** a second finding that matches a bug already matched. Ignored, not a false positive.
+A ground-truth bug can list its main location plus additional valid places in `also_at`. These places are fixed before the run.
+
+- **True positive:** same `vuln_class`, and the cited file and lines overlap the ±5 line window of any place (main location or `also_at`). Candidate pairs are sorted by the smallest line distance over the matching places.
+- **Near miss:** matches any place with a different class, or has the same class and the same file as any place but lies outside every ±5 line window. Counted separately, not as a hit.
+- **Duplicate:** a second finding with the same class that matches any place of a bug already matched. Ignored, not a false positive.
 - **False positive:** everything else.
 - **Miss:** a ground-truth bug no finding matched.
-- Each ground-truth bug can be matched once; the earliest matching finding wins.
+- Each ground-truth bug and each finding can be matched once. When `also_at` is empty, matching uses only the main location.
 
 ## Metrics per run
 

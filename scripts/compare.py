@@ -148,11 +148,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", required=True, help="Model id as written in the CSV.")
     parser.add_argument("--a", required=True, help="First variant, e.g. V0.")
     parser.add_argument("--b", required=True, help="Second variant, e.g. V0S.")
+    parser.add_argument("--split", choices=("dev", "heldout"), default="dev", help="Task split to load (default: dev).")
     parser.add_argument("--tasks", choices=tuple(GROUPS), required=True,
                         help="CaterCart: scoped = D01-D08, D09 = whole app. Notes: notes-scoped = D11-D18, D19 = whole app.")
     args = parser.parse_args(argv)
     try:
-        tasks = load_tasks(PROJECT_ROOT / "tasks" / "dev")
+        tasks = load_tasks(PROJECT_ROOT / "tasks" / args.split)
         print(compare(args.csv, args.model, args.a, args.b, args.tasks, tasks))
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)

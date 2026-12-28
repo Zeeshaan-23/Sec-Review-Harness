@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent.schema import Finding, GroundTruthBug, Severity, VulnClass
+from agent.schema import BugLocation, Finding, GroundTruthBug, Severity, VulnClass
 from evals.score import Score, score
 
 
@@ -31,6 +31,7 @@ def _bug(
     file: str = "routes/orders.js",
     line_start: int = 120,
     line_end: int = 122,
+    also_at: list[BugLocation] | None = None,
 ) -> GroundTruthBug:
     return GroundTruthBug(
         id=bug_id,
@@ -38,6 +39,7 @@ def _bug(
         file=file,
         line_start=line_start,
         line_end=line_end,
+        also_at=also_at or [],
     )
 
 
@@ -235,3 +237,114 @@ def test_path_normalization_matches() -> None:
     result = score([finding], [bug])
     assert result.tp == 1
     assert result.fp == 0
+
+
+def test_also_at_hit_at_main_place() -> None:
+    bug = _bug(
+        "H1",
+        VulnClass.SQL_INJECTION,
+        "routes/a.js",
+        10,
+        12,
+        also_at=[BugLocation(file="routes/b.js", line_start=40, line_end=42)],
+    )
+    result = score([_finding(VulnClass.SQL_INJECTION, "routes/a.js", 10, 12)], [bug])
+    assert result.tp == 1
+    assert result.duplicates == 0
+    assert result.near_miss == 0
+    assert result.fp == 0
+    assert result.misses == 0
+
+
+def test_also_at_hit_at_secondary_place() -> None:
+    bug = _bug(
+        "H1",
+        VulnClass.SQL_INJECTION,
+        "routes/a.js",
+        10,
+        12,
+        also_at=[BugLocation(file="routes/b.js", line_start=40, line_end=42)],
+    )
+    result = score([_finding(VulnClass.SQL_INJECTION, "routes/b.js", 41, 41)], [bug])
+    assert result.tp == 1
+    assert result.duplicates == 0
+    assert result.near_miss == 0
+    assert result.fp == 0
+    assert result.misses == 0
+
+
+def test_also_at_findings_at_both_places_give_one_hit_and_one_duplicate() -> None:
+    bug = _bug(
+        "H1",
+        VulnClass.SQL_INJECTION,
+        "routes/a.js",
+        10,
+        12,
+        also_at=[BugLocation(file="routes/b.js", line_start=40, line_end=42)],
+    )
+    f_main = _finding(VulnClass.SQL_INJECTION, "routes/a.js", 10, 12)
+    f_alt = _finding(VulnClass.SQL_INJECTION, "routes/b.js", 40, 42)
+    result = score([f_main, f_alt], [bug])
+    assert result.tp == 1
+    assert result.duplicates == 1
+    assert result.near_miss == 0
+    assert result.fp == 0
+    assert result.misses == 0
+
+
+def test_also_at_same_class_outside_every_window_is_near_miss() -> None:
+    bug = _bug(
+        "H1",
+        VulnClass.SQL_INJECTION,
+        "routes/a.js",
+        10,
+        12,
+        also_at=[BugLocation(file="routes/b.js", line_start=40, line_end=42)],
+    )
+    # Line 80 is well outside [35, 47] in routes/b.js.
+    result = score([_finding(VulnClass.SQL_INJECTION, "routes/b.js", 80, 82)], [bug])
+    assert result.tp == 0
+    assert result.duplicates == 0
+    assert result.near_miss == 1
+    assert result.fp == 0
+    assert result.misses == 1
+
+
+def test_also_at_two_bugs_sharing_a_file_match_one_to_one() -> None:
+    b1 = _bug(
+        "H1",
+        VulnClass.XSS,
+        "routes/a.js",
+        10,
+        12,
+        also_at=[BugLocation(file="views/shared.html", line_start=50, line_end=52)],
+    )
+    b2 = _bug(
+        "H2",
+        VulnClass.XSS,
+        "routes/b.js",
+        20,
+        22,
+        also_at=[BugLocation(file="views/shared.html", line_start=56, line_end=58)],
+    )
+    f1 = _finding(VulnClass.XSS, "views/shared.html", 50, 52)
+    f2 = _finding(VulnClass.XSS, "views/shared.html", 56, 58)
+    result = score([f1, f2], [b1, b2])
+    assert result.tp == 2
+    assert result.duplicates == 0
+    assert result.fp == 0
+    assert result.misses == 0
+
+    # A single finding in the overlapping zone matches at most one bug.
+    single = score([_finding(VulnClass.XSS, "views/shared.html", 53, 55)], [b1, b2])
+    assert single.tp == 1
+    assert single.misses == 1
+    assert single.fp == 0
+
+
+def test_empty_also_at_behaves_as_before() -> None:
+    bug = _bug("CC1", VulnClass.CLIENT_TRUSTED_VALUE, "routes/orders.js", 120, 122, also_at=[])
+    assert bug.also_at == []
+    assert score([_finding(line_start=120, line_end=122)], [bug]).tp == 1
+    assert score([_finding(line_start=128, line_end=130)], [bug]).near_miss == 1
+    assert score([_finding(file="other.js", line_start=120, line_end=122)], [bug]).fp == 1
