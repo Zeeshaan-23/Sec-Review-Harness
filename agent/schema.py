@@ -101,6 +101,17 @@ class Finding(_LocationMixin):
     explanation: NonEmptyStr
 
 
+class MergedFinding(Finding):
+    """One bug reported at several places. `repeats` holds the other reports of it."""
+
+    repeats: list[Finding] = Field(default_factory=list)
+
+
+def load_finding(data: dict[str, Any]) -> Finding:
+    """Load a saved finding, which may hold repeats of the same bug."""
+    return (MergedFinding if "repeats" in data else Finding)(**data)
+
+
 class BugLocation(_LocationMixin):
     """An additional valid file and line range for a ground-truth bug."""
 

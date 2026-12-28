@@ -165,6 +165,29 @@ Finish by calling submit_second_opinions with one entry for every finding (F1, F
 Code that is only related to the topic is not proof.
 """
 
+MERGE_SYSTEM_PROMPT: str = """You are tidying a list of security findings from one web application. Some of them may describe the same bug, seen from different files.
+Group findings only when one single code change would fix all of them. For example, a function that skips a check, and the page that calls that function.
+Two findings of the same type are separate bugs when each one needs its own fix. If you are not sure, leave them separate.
+In each group, put the finding at the place where the fix belongs first.
+Finish by calling submit_groups. Pass an empty list if no findings belong together.
+"""
+
+SUBMIT_GROUPS_SPEC: dict[str, Any] = {
+    "name": "submit_groups",
+    "description": "Submit the groups of findings that describe the same bug.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "groups": {
+                "type": "array",
+                "description": "Groups of two or more finding names, such as F1 and F4.",
+                "items": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        "required": ["groups"],
+    },
+}
+
 SUBMIT_FINDINGS_SPEC: dict[str, Any] = {
     "name": "submit_findings",
     "description": (

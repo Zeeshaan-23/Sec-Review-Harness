@@ -166,3 +166,20 @@
 - Fix, tested as new variants with the same rule: V5C (no map) and V5D (with map) give every finding its own named answer (F1, F2), ask again for a missing one, and use the word "disproved" instead of "false". Older V5 versions are not kept in the code, but their scores stay in `results/v5.csv` and their code is in the commit history.
 - Second scores: V5C and V5D lost far fewer verdicts (8 and 16 of 73), but still failed point 4, and V5C raised 4 false alarms against V4D's 3. Sometimes the model wrote a reason but no verdict, and once per version the second opinion came back as plain text.
 - Second fix, tested as V5E (no map) and V5F (with map): an answer counts only if it has a valid verdict, and both the checker and the second opinion get one more request when an answer is missing. The main prompts and the rule are unchanged.
+- Third scores: V5F passed all four points (63 bugs like V4D, 2 false alarms against 3, 1.40 times V4B's tokens, 73 of 73 findings checked). V5E is not finished, because the daily request limit ran out.
+
+## Use NodeGoat as a practice app from now on
+- Decision: I reuse NodeGoat to work on false alarms. The final-test score above stays as it is. New NodeGoat scores are practice scores in their own file.
+- Why: the first two practice apps raise 0 to 2 false alarms per run, too few to show an improvement. NodeGoat raised 8 to 10.
+- What I accept: NodeGoat can never be an unseen test again, and we may tune towards it.
+
+## Merge reports of the same bug (V6)
+- Decision: after checking, one request groups reports that a single code change would fix. The report shows one bug with all its places. Nothing is deleted.
+- Why: 11 of V4D's 27 NodeGoat false alarms were known bugs reported at another place.
+- Safety: code allows a merge only for the same class, or for overlapping lines in the same file. In scoring, a merged finding can match only one bug, so merging two real bugs loses one.
+- Rule set before any V6 score: on D09, D10, D19 and D20, V6 must find at least as many bugs as the V5 version it builds on in every trial. On NodeGoat practice, it must find at least as many as V4D in every trial, raise fewer false alarms in total, and use at most 1.5 times V4B's tokens.
+
+## Use the RESTaurant API as the last unseen test
+- Decision: the last test is Damn Vulnerable RESTaurant (Python, FastAPI). The reviewer is frozen first, then the app is read and the answer key locked, then it runs once with 3 trials.
+- Why: it differs from NodeGoat in language and style, so a good score is stronger evidence.
+- Limit: it is a public practice app, so a model may have seen it in training. It has no web pages.

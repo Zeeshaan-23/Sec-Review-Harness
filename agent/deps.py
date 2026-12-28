@@ -16,6 +16,7 @@ from agent.check import check_findings
 from agent.group_check import check_findings_grouped
 from agent.llm import LLMClient
 from agent.loop import AgentConfig, RunResult
+from agent.merge import merge_repeats
 from agent.prompts import CHECKLIST_SYSTEM_PROMPT
 from agent.schema import Finding, Severity, Task, VulnClass
 from agent.split import merge_findings, write_split_summary
@@ -489,11 +490,13 @@ def _run_v4(
     second_opinion: bool = False,
     grouped_checker: bool = False,
     use_app_map: bool = False,
+    merge: bool = False,
     snapshot_path: Path | None = None,
     http_client: httpx.Client | None = None,
 ) -> RunResult:
     """Shared runner for V4A (single pass + OSV), V4B (two passes + OSV), V4C (+ checker), V4D (+ second opinion),
-    V5E (V4B + grouped checker and second opinion), V5F (V5E + app map).
+    V5E (V4B + grouped checker and second opinion), V5F (V5E + app map),
+    V6 (V5F + merging repeats of the same bug).
     """
     cfg = config or AgentConfig()
     repo_root = (
@@ -616,6 +619,18 @@ def _run_v4(
         )
 
     final_findings = [*kept_model_findings, *dep_res.findings]
+    unmerged_findings = final_findings
+    if merge:
+        final_findings, usage = merge_repeats(
+            final_findings,
+            client,
+            temperature=cfg.temperature,
+            trace_path=pass1_res.trace_path / "merge.jsonl",
+        )
+        total_steps += usage.steps
+        total_tokens += usage.tokens
+        total_latency_s += usage.latency_s
+        total_cost += usage.cost
     fabricated_count = sum(1 for f in final_findings if not verify(f, sandbox).ok)
     fabrication_rate = fabricated_count / len(final_findings) if final_findings else 0.0
 
@@ -636,7 +651,7 @@ def _run_v4(
                 "source": finding_sources.get(id(f), "osv"),
                 "finding": f.model_dump(),
             }
-            for f in final_findings
+            for f in unmerged_findings
         ]
         (pass1_res.trace_path / "finding_sources.json").write_text(
             json.dumps(sources_trace, indent=2),
@@ -790,6 +805,28 @@ def run_v5f(
         second_pass=True,
         grouped_checker=True,
         use_app_map=True,
+        snapshot_path=snapshot_path,
+        http_client=http_client,
+    )
+
+
+def run_v6(
+    task: Task,
+    client: LLMClient,
+    config: AgentConfig | None = None,
+    *,
+    snapshot_path: Path | None = None,
+    http_client: httpx.Client | None = None,
+) -> RunResult:
+    """Run variant V6: V5F, then merge reports that describe the same bug."""
+    return _run_v4(
+        task,
+        client,
+        config,
+        second_pass=True,
+        grouped_checker=True,
+        use_app_map=True,
+        merge=True,
         snapshot_path=snapshot_path,
         http_client=http_client,
     )

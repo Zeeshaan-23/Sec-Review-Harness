@@ -40,6 +40,8 @@ _STRING_RE = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'|`[^`\n]*`")
 _DEPENDS_RE = re.compile(r"\bDepends\(\s*([\w.]+)|[\[,]\s*(?!Depends\b)([a-z_]\w*)\(")
 _PY_DECORATOR_RE = re.compile(r"^\s*@([\w.]+)")
 
+_ALIAS_RE = re.compile(r"^\s*(?:const|let|var)\s+(\w+)\s*=\s*(?:\w+\.)+(\w+)\s*;?\s*$")
+
 Row = tuple[int, str]
 
 
@@ -84,6 +86,16 @@ def _python_route(lines: list[str], start: int) -> list[Row]:
         if in_def and depth <= 0:
             break
     return rows
+
+
+def _alias_targets(names: set[str], sources: dict[str, list[str]]) -> set[str]:
+    """Return real names behind aliases such as `const isLoggedIn = session.checkLogin;`."""
+    return {
+        match[2]
+        for lines in sources.values()
+        for line in lines
+        if (match := _ALIAS_RE.match(line)) and match[1] in names
+    }
 
 
 def _definition_re(name: str) -> re.Pattern[str]:
@@ -158,6 +170,7 @@ def build_app_map(sandbox: Sandbox, *, max_chars: int = MAX_MAP_CHARS) -> str:
         return ""
 
     guard_start = len(blocks)
+    guards |= _alias_targets(guards, sources)
     patterns = [_definition_re(name) for name in sorted(guards) if len(name) > 2]
     for rel_posix, lines in sources.items():
         for idx, line in enumerate(lines):

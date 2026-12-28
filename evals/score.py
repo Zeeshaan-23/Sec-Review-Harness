@@ -8,7 +8,7 @@ from typing import Sequence
 
 from pydantic import BaseModel, Field
 
-from agent.schema import Finding, GroundTruthBug, VulnClass, _LocationMixin
+from agent.schema import Finding, GroundTruthBug, MergedFinding, VulnClass, _LocationMixin
 
 LINE_WINDOW = 5
 
@@ -46,6 +46,11 @@ def _normalize_path(path: str) -> str:
 def _bug_places(bug: GroundTruthBug) -> list[_LocationMixin]:
     """Return a bug's main location plus any additional places in also_at."""
     return [bug, *bug.also_at]
+
+
+def _finding_places(finding: Finding) -> list[Finding]:
+    """Return a finding plus the other reports merged into it, each with its own class."""
+    return [finding, *(finding.repeats if isinstance(finding, MergedFinding) else [])]
 
 
 def _overlaps_window(
@@ -90,7 +95,10 @@ def score(
     ground_truth: Sequence[GroundTruthBug],
 ) -> Score:
     """Score predicted findings against ground-truth bugs per docs/SCORING.md."""
-    norm_finding_files = [_normalize_path(f.file) for f in findings]
+    finding_places = [
+        [(_normalize_path(place.file), place) for place in _finding_places(finding)]
+        for finding in findings
+    ]
     bug_places_by_idx: list[list[tuple[str, _LocationMixin]]] = [
         [(_normalize_path(place.file), place) for place in _bug_places(bug)]
         for bug in ground_truth
@@ -98,15 +106,15 @@ def score(
 
     # Collect all valid TP candidate pairs sorted by smallest line distance across matching places.
     candidates: list[tuple[tuple[int, float], int, int]] = []
-    for f_idx, finding in enumerate(findings):
-        f_file = norm_finding_files[f_idx]
+    for f_idx in range(len(findings)):
         for b_idx, bug in enumerate(ground_truth):
-            if finding.vuln_class != bug.vuln_class:
-                continue
             matching_distances = [
-                _line_distance(finding, place)
+                _line_distance(reported, place)
+                for f_file, reported in finding_places[f_idx]
                 for p_file, place in bug_places_by_idx[b_idx]
-                if f_file == p_file and _overlaps_window(finding, place)
+                if reported.vuln_class == bug.vuln_class
+                and f_file == p_file
+                and _overlaps_window(reported, place)
             ]
             if matching_distances:
                 candidates.append((min(matching_distances), f_idx, b_idx))
@@ -139,7 +147,6 @@ def score(
 
     for f_idx, finding in enumerate(findings):
         vclass = finding.vuln_class
-        f_file = norm_finding_files[f_idx]
         class_counts[vclass]["findings"] += 1
 
         if f_idx in matched_findings:
@@ -148,9 +155,10 @@ def score(
         # Duplicate: matches any place of an already-matched bug (same class, file, overlapping window).
         is_duplicate = any(
             b_idx in matched_bugs
-            and finding.vuln_class == ground_truth[b_idx].vuln_class
+            and reported.vuln_class == ground_truth[b_idx].vuln_class
             and f_file == p_file
-            and _overlaps_window(finding, place)
+            and _overlaps_window(reported, place)
+            for f_file, reported in finding_places[f_idx]
             for b_idx in range(len(ground_truth))
             for p_file, place in bug_places_by_idx[b_idx]
         )
@@ -163,9 +171,10 @@ def score(
         is_near_miss = any(
             f_file == p_file
             and (
-                _overlaps_window(finding, place)
-                or finding.vuln_class == ground_truth[b_idx].vuln_class
+                _overlaps_window(reported, place)
+                or reported.vuln_class == ground_truth[b_idx].vuln_class
             )
+            for f_file, reported in finding_places[f_idx]
             for b_idx in range(len(ground_truth))
             for p_file, place in bug_places_by_idx[b_idx]
         )

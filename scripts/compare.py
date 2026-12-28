@@ -17,7 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from agent.schema import Finding, Task, load_tasks
+from agent.schema import Task, load_finding, load_tasks
 from evals.run import (
     RunSummaryStats,
     _fmt_metric_range,
@@ -80,7 +80,7 @@ def class_recall(rows: list[dict[str, str]], tasks: list[Task], stats: RunSummar
     for row in rows:
         if row["variant"] != stats.variant or int(row["trial"]) not in stats.complete_trials:
             continue
-        result = score([Finding(**f) for f in json.loads(row["findings_json"])], truth[row["task"]])
+        result = score([load_finding(f) for f in json.loads(row["findings_json"])], truth[row["task"]])
         if result.tp != int(row["tp"]):
             raise ValueError(f"{row['run_id']}: saved tp={row['tp']} but scoring now gives {result.tp}.")
         for vuln_class, item in result.per_class.items():

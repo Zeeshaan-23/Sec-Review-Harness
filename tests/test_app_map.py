@@ -100,3 +100,17 @@ def test_empty_without_routes_and_cut_when_too_long(tmp_path: Path) -> None:
     app_map = build_app_map(_sandbox(tmp_path / "b", {"x.js": many}), max_chars=500)
     assert len(app_map) < 650
     assert "map cut short" in app_map
+
+
+def test_alias_leads_to_the_real_guard(tmp_path: Path) -> None:
+    sandbox = _sandbox(
+        tmp_path,
+        {
+            "index.js": (
+                "const needsLogin = session.checkLogin;\n"
+                'app.get("/pay", needsLogin, showPay);\n'
+            ),
+            "session.js": "this.checkLogin = (req, res, next) => {\n  next();\n};\n",
+        },
+    )
+    assert "1| this.checkLogin = (req, res, next) => {" in build_app_map(sandbox)

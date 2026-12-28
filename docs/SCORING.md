@@ -55,6 +55,7 @@ A ground-truth bug can list its main location plus additional valid places in `a
 - **False positive:** everything else.
 - **Miss:** a ground-truth bug no finding matched.
 - Each ground-truth bug and each finding can be matched once. When `also_at` is empty, matching uses only the main location.
+- **Merged findings (V6):** one finding can list repeats of the same bug at other places. It counts once, as the best result any of its places gets. It can match only one bug, so merging two real bugs loses one.
 
 ## Metrics per run
 
