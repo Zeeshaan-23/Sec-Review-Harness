@@ -11,7 +11,9 @@ from typing import Any
 
 import httpx
 
+from agent.app_map import build_app_map
 from agent.check import check_findings
+from agent.group_check import check_findings_grouped
 from agent.llm import LLMClient
 from agent.loop import AgentConfig, RunResult
 from agent.prompts import CHECKLIST_SYSTEM_PROMPT
@@ -485,10 +487,14 @@ def _run_v4(
     second_pass: bool,
     use_checker: bool = False,
     second_opinion: bool = False,
+    grouped_checker: bool = False,
+    use_app_map: bool = False,
     snapshot_path: Path | None = None,
     http_client: httpx.Client | None = None,
 ) -> RunResult:
-    """Shared runner for V4A (single pass + OSV), V4B (two passes + OSV), V4C (+ checker), V4D (+ second opinion)."""
+    """Shared runner for V4A (single pass + OSV), V4B (two passes + OSV), V4C (+ checker), V4D (+ second opinion),
+    V5A (V4B + grouped checker and second opinion), V5B (V5A + app map).
+    """
     cfg = config or AgentConfig()
     repo_root = (
         Path(cfg.repo_root).resolve()
@@ -578,15 +584,25 @@ def _run_v4(
 
         kept_model_findings.append(finding)
 
-    if use_checker:
-        check_res = check_findings(
-            kept_model_findings,
-            sandbox,
-            client,
-            temperature=cfg.temperature,
-            trace_dir=pass1_res.trace_path / "checks",
-            second_opinion=second_opinion,
-        )
+    if use_checker or grouped_checker:
+        if grouped_checker:
+            check_res = check_findings_grouped(
+                kept_model_findings,
+                sandbox,
+                client,
+                app_map=build_app_map(sandbox) if use_app_map else "",
+                temperature=cfg.temperature,
+                trace_dir=pass1_res.trace_path / "checks",
+            )
+        else:
+            check_res = check_findings(
+                kept_model_findings,
+                sandbox,
+                client,
+                temperature=cfg.temperature,
+                trace_dir=pass1_res.trace_path / "checks",
+                second_opinion=second_opinion,
+            )
         kept_model_findings = check_res.kept_findings
         total_steps += check_res.steps
         total_tokens += check_res.tokens
@@ -733,6 +749,47 @@ def run_v4d(
         second_pass=True,
         use_checker=True,
         second_opinion=True,
+        snapshot_path=snapshot_path,
+        http_client=http_client,
+    )
+
+
+def run_v5a(
+    task: Task,
+    client: LLMClient,
+    config: AgentConfig | None = None,
+    *,
+    snapshot_path: Path | None = None,
+    http_client: httpx.Client | None = None,
+) -> RunResult:
+    """Run variant V5A: V4B, then check findings in groups, with a grouped second opinion."""
+    return _run_v4(
+        task,
+        client,
+        config,
+        second_pass=True,
+        grouped_checker=True,
+        snapshot_path=snapshot_path,
+        http_client=http_client,
+    )
+
+
+def run_v5b(
+    task: Task,
+    client: LLMClient,
+    config: AgentConfig | None = None,
+    *,
+    snapshot_path: Path | None = None,
+    http_client: httpx.Client | None = None,
+) -> RunResult:
+    """Run variant V5B: V5A, but the checker also gets a map of routes and their checks."""
+    return _run_v4(
+        task,
+        client,
+        config,
+        second_pass=True,
+        grouped_checker=True,
+        use_app_map=True,
         snapshot_path=snapshot_path,
         http_client=http_client,
     )

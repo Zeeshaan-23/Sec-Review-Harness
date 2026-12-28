@@ -142,6 +142,29 @@ Finish by calling submit_second_opinion with one of these verdicts:
 Code that is only related to the topic is not proof.
 """
 
+GROUP_CHECKER_SYSTEM_PROMPT: str = """You are checking a list of security findings that another reviewer reported. Each one may be right or wrong. Judge each one separately.
+Try to disprove each finding. The files they point to are included. The protection may be in another file, so use the tools to look for it when you need to, and ask for everything you need at once.
+Finish by calling submit_verdicts with one entry for every finding id, using one of these verdicts:
+- "false": you found code that proves the finding is wrong. Copy that code exactly as evidence, with its file and line numbers.
+- "real": you looked and the finding holds.
+- "unsure": anything else.
+Never answer "false" because you suspect a protection exists. You must have seen it.
+"""
+
+APP_MAP_NOTE: str = """App map: a script copied these lines from the app. They show its routes, the checks that run before each route, and the code of those checks. You can quote them as evidence with their file and line numbers.
+A check only proves what its code does. For example, a login check does not prove that users can reach only their own data."""
+
+GROUP_SECOND_OPINION_SYSTEM_PROMPT: str = """One reviewer reported some security findings. A checker says each of them is wrong and quotes code as proof.
+For each finding, decide whether the quoted code really proves it. The checker may be mistaken. Judge each one separately.
+First, describe step by step how an attacker would try to use the reported bug, including sending requests directly without using the app's own pages.
+Then say at which step the quoted code stops the attack, and how.
+Finish by calling submit_second_opinions with one entry for every finding id, using one of these verdicts:
+- "agree": the quoted code clearly stops the attack at a step you can name.
+- "disagree": the attack still works, or the quoted code does not stop it.
+- "unsure": anything else.
+Code that is only related to the topic is not proof.
+"""
+
 SUBMIT_FINDINGS_SPEC: dict[str, Any] = {
     "name": "submit_findings",
     "description": (
@@ -270,3 +293,48 @@ SUBMIT_SECOND_OPINION_SPEC: dict[str, Any] = {
         "required": ["attack", "stopped_by", "verdict"],
     },
 }
+
+
+def _list_spec(
+    name: str, description: str, list_name: str, item_spec: dict[str, Any]
+) -> dict[str, Any]:
+    """Return a tool spec that takes a list of `item_spec` objects, each with a finding id."""
+    item = item_spec["parameters"]
+    return {
+        "name": name,
+        "description": description,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                list_name: {
+                    "type": "array",
+                    "description": "One entry for every finding id.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer", "description": "The finding's id."},
+                            **item["properties"],
+                        },
+                        "required": ["id", *item["required"]],
+                    },
+                },
+            },
+            "required": [list_name],
+        },
+    }
+
+
+SUBMIT_VERDICTS_SPEC: dict[str, Any] = _list_spec(
+    "submit_verdicts",
+    "Submit a verdict for every finding. "
+    "A 'false' verdict needs file, line_start, line_end, and exact verbatim evidence.",
+    "verdicts",
+    SUBMIT_VERDICT_SPEC,
+)
+
+SUBMIT_SECOND_OPINIONS_SPEC: dict[str, Any] = _list_spec(
+    "submit_second_opinions",
+    "Submit your opinion on every finding: does the checker's quoted code prove it wrong?",
+    "opinions",
+    SUBMIT_SECOND_OPINION_SPEC,
+)

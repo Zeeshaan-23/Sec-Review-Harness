@@ -93,7 +93,10 @@ def build_second_opinion_user_prompt(
 def _parse_second_opinion(resp: LLMResponse) -> dict[str, Any]:
     """Return attack, stopped_by and verdict. The verdict is None if the reply is unusable."""
     tc = _find_tool_call(resp, "submit_second_opinion")
-    args = tc.get("args") if tc is not None else None
+    return _clean_opinion(tc.get("args") if tc is not None else None)
+
+
+def _clean_opinion(args: Any) -> dict[str, Any]:
     if not isinstance(args, dict):
         return {"attack": None, "stopped_by": None, "verdict": None}
     opinion = {k: args.get(k) for k in ("attack", "stopped_by", "verdict")}

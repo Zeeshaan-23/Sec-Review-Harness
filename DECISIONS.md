@@ -155,3 +155,10 @@
 - Result: V4D found 13, 15, 15 of 18 bugs with 9, 8, 10 false positives. V4B found the same number for less than half the tokens.
 - What I accept: on this app the checker and second opinion were not worth their cost. The checker's budget ran out in every trial. V4D stays the final version, because the choice was made before the test.
 - Rejected: raising the budget and running NodeGoat again. That would tune the reviewer on the exam.
+
+## Reopen Level 1 for a cheaper checker with fewer false alarms (V5)
+- Decision: Level 1 stays open until the reviewer raises fewer false alarms and uses fewer tokens. The NodeGoat result above stays as it is.
+- What changes: V5A checks findings in groups, so the same files are not sent again for each finding, and its token budget grows with the number of findings. V5B is V5A plus an app map: plain code lists the routes and the login checks that run before them, and the checker can quote from it.
+- What stays: a finding is crossed off only with a real quote and a second opinion that agrees.
+- Rule set before any V5 score, on D09, D10, D19 and D20 with 3 trials each. V5 must (1) find at least as many bugs as V4D in every trial, (2) raise no more false alarms than V4D in total, (3) use at most 1.5 times V4B's tokens, and (4) check every finding. If both versions pass, the one with fewer false alarms wins, and a tie goes to the one with fewer tokens.
+- Limit: V4D already has few false alarms on the practice apps, so they can show that V5 is cheaper and misses nothing, but not much about false alarms. That needs an app where V4D made many mistakes.
