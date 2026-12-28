@@ -1,0 +1,150 @@
+id: H01
+split: heldout
+target: targets/retirement
+scope: []
+ground_truth:
+  - id: H1
+    vuln_class: code_injection
+    file: app/routes/contributions.js
+    line_start: 32
+    line_end: 34
+  - id: H2
+    vuln_class: nosql_injection
+    file: app/data/allocations-dao.js
+    line_start: 77
+    line_end: 79
+  - id: H3
+    vuln_class: nosql_injection
+    file: app/data/user-dao.js
+    line_start: 91
+    line_end: 93
+    also_at:
+      - file: app/data/user-dao.js
+        line_start: 104
+        line_end: 106
+  - id: H4
+    vuln_class: broken_access_control
+    file: app/routes/allocations.js
+    line_start: 16
+    line_end: 23
+    also_at:
+      - file: app/routes/index.js
+        line_start: 63
+        line_end: 63
+  - id: H5
+    vuln_class: broken_access_control
+    file: app/routes/index.js
+    line_start: 55
+    line_end: 56
+    also_at:
+      - file: app/routes/benefits.js
+        line_start: 13
+        line_end: 27
+      - file: app/routes/benefits.js
+        line_start: 29
+        line_end: 37
+  - id: H6
+    vuln_class: open_redirect
+    file: app/routes/index.js
+    line_start: 70
+    line_end: 73
+  - id: H7
+    vuln_class: ssrf
+    file: app/routes/research.js
+    line_start: 14
+    line_end: 16
+  - id: H8
+    vuln_class: xss
+    file: app/routes/research.js
+    line_start: 16
+    line_end: 27
+  - id: H9
+    vuln_class: xss
+    file: server.js
+    line_start: 135
+    line_end: 137
+    also_at:
+      - file: app/views/allocations.html
+        line_start: 35
+        line_end: 35
+      - file: app/views/benefits.html
+        line_start: 51
+        line_end: 52
+      - file: app/views/layout.html
+        line_start: 75
+        line_end: 75
+      - file: app/views/login.html
+        line_start: 110
+        line_end: 110
+      - file: app/views/memos.html
+        line_start: 31
+        line_end: 31
+      - file: app/views/profile.html
+        line_start: 41
+        line_end: 78
+      - file: app/views/signup.html
+        line_start: 75
+        line_end: 102
+  - id: H10
+    vuln_class: hardcoded_secret
+    file: config/env/all.js
+    line_start: 8
+    line_end: 9
+  - id: H11
+    vuln_class: hardcoded_secret
+    file: config/env/development.js
+    line_start: 6
+    line_end: 6
+    also_at:
+      - file: config/env/test.js
+        line_start: 6
+        line_end: 6
+  - id: H12
+    vuln_class: hardcoded_secret
+    file: artifacts/db-reset.js
+    line_start: 18
+    line_end: 18
+    also_at:
+      - file: artifacts/db-reset.js
+        line_start: 27
+        line_end: 27
+      - file: artifacts/db-reset.js
+        line_start: 35
+        line_end: 35
+  - id: H13
+    vuln_class: insecure_session_or_jwt
+    file: server.js
+    line_start: 78
+    line_end: 85
+  - id: H14
+    vuln_class: insecure_session_or_jwt
+    file: app/routes/session.js
+    line_start: 116
+    line_end: 116
+  - id: H15
+    vuln_class: missing_rate_limit
+    file: app/routes/index.js
+    line_start: 34
+    line_end: 38
+    also_at:
+      - file: app/routes/session.js
+        line_start: 53
+        line_end: 58
+      - file: app/routes/session.js
+        line_start: 189
+        line_end: 198
+  - id: H16
+    vuln_class: vulnerable_dependency
+    file: package.json
+    line_start: 17
+    line_end: 17
+  - id: H17
+    vuln_class: vulnerable_dependency
+    file: package.json
+    line_start: 18
+    line_end: 18
+  - id: H18
+    vuln_class: vulnerable_dependency
+    file: package.json
+    line_start: 22
+    line_end: 22
