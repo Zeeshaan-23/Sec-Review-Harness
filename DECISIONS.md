@@ -148,3 +148,10 @@
 - Decision: allow a ground-truth bug to list additional valid file/line places in `also_at`. Matching checks the main location plus all `also_at` places, fixed before the held-out run.
 - Why: I chose this before the held-out run because one root cause can show up in several files.
 - Cost: a hit is slightly easier than on the dev apps.
+
+## Run the final test once and report it unchanged
+- Decision: one held-out app (NodeGoat), an answer key committed before the first scored run, 3 trials for V4D, V4B, V0S and V0, and no changes afterwards.
+- Why: the practice apps were used to improve the reviewer, so only an unseen app gives a fair score.
+- Result: V4D found 13, 15, 15 of 18 bugs with 9, 8, 10 false positives. V4B found the same number for less than half the tokens.
+- What I accept: on this app the checker and second opinion were not worth their cost. The checker's budget ran out in every trial. V4D stays the final version, because the choice was made before the test.
+- Rejected: raising the budget and running NodeGoat again. That would tune the reviewer on the exam.

@@ -114,5 +114,12 @@
 - V4D costs about 2.4 times V4B's tokens, and its second opinion wrongly kept one false alarm that the checker had disproved.
 - V4D's first trial on both notes copies is marked `partial`, like V4B's.
 
+### Final test, same day
+- Prepared NodeGoat with hints removed, let one bug list several valid places, and committed the answer key before the run.
+- Ran V4D, V4B, V0S and V0 once, 3 trials each. V4D: 13, 15, 15 of 18 bugs, with 9, 8, 10 false positives. My guess before the run was 15 or fewer.
+- The checker ran out of budget in all 3 trials, so V4D did no better than V4B.
+- Checked V4D's 27 false positives by hand: 11 describe a bug in the key at an unlisted place, 4 are unclear, 12 are mistakes.
+- Wrote `ANALYSIS.md` and updated `README.md` and `DECISIONS.md`.
+
 ### Next
-- Prepare the held-out app.
+- Level 2: let other people run the reviewer on their own code, with their own API key or a local model.

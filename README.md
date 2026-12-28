@@ -4,7 +4,7 @@
 
 This project answers a simple question with real numbers: *can a large language model act as an automated web-app security reviewer, and how reliably?* Instead of wiring an LLM to a prompt and eyeballing the output, it treats the agent as a system to be **measured** — scored on precision, recall, hallucination rate, cost, and latency against apps with a known set of planted bugs.
 
-> **Status:** active work-in-progress. The LLM review variants, a Semgrep baseline and clean-app tests run on two practice apps in two languages. Held-out apps and the dashboard come next. See the [Roadmap](#roadmap).
+> **Result:** on an app it was never tuned on (OWASP NodeGoat, 18 known bugs), the final version found **13, 15 and 15 bugs** in three trials, with 9, 8 and 10 false positives. See the [final test](#final-test-an-app-it-had-never-seen) and the one-page [analysis](ANALYSIS.md).
 
 ---
 
@@ -82,7 +82,7 @@ This is the centerpiece.
 - **Honest metrics:** precision, recall, fabrication rate, near-miss, duplicates, and step-limit hit rate, plus latency and cost. Batch results are reported as **mean and min-max over at least 3 trials**, because LLMs are non-deterministic: with identical settings, one model found 1 of 3 bugs on a task in one trial and 3 of 3 in the next.
 - **Resumable batch runner:** runs tasks x models x trials, writes one CSV row per run with the git commit it came from, skips finished runs, and stops cleanly at a provider's daily limit.
 - **Pooled scoring:** every bug counts equally. The whole-app task is reported separately because it repeats the same 12 bugs as the smaller tasks.
-- **Dev vs. held-out split:** the harness is tuned on "dev" apps, and final numbers will be reported on **unseen "held-out" apps** (planned) — a deliberate guard against overfitting the tool to its own test set.
+- **Dev vs. held-out split:** the harness is tuned on "dev" apps, and the final numbers come from an **unseen "held-out" app** that was run once — a deliberate guard against overfitting the tool to its own test set.
 - **Baselines:** a raw single prompt (V0), a raw prompt per file (V0S) and **Semgrep**, a standard static analyzer, all scored by the same scorer.
 - **Clean-app tests:** tasks D10 and D20 have no planted bugs, so every finding is a false positive. They get their own tables and never touch recall.
 
@@ -90,7 +90,27 @@ This is the centerpiece.
 
 ## Results so far
 
-These are **development results on two practice apps with one main model** (Gemini 3.5 Flash-Lite, 3 trials). They are not a final benchmark: both apps were used to improve the reviewer, so the final numbers must come from apps it has never seen.
+### Final test: an app it had never seen
+
+The reviewer was frozen, the answer key was committed, and only then was the test run, once. The app is [OWASP NodeGoat](https://github.com/OWASP/NodeGoat) with its comments, tutorials and other hints removed. It has 18 bugs in the [answer key](docs/heldout_ground_truth.md). Gemini 3.5 Flash-Lite, 3 trials.
+
+| Variant | Recall, mean (min-max) | Bugs found per trial, of 18 | False positives per run | Tokens per run |
+| --- | --- | --- | --- | --- |
+| V0: whole app in one prompt | 0.278 (0.222-0.389) | 7, 4, 4 | 0, 0, 0 | 33,086 |
+| V0S: one prompt per file | 0.648 (0.611-0.667) | 11, 12, 12 | 1, 2, 3 | 52,550 |
+| V4B: V0S + package lookup + second search | 0.796 (0.722-0.833) | 13, 15, 15 | 9, 8, 11 | 119,168 |
+| **V4D (final)**: V4B + checker + second opinion | **0.796** (0.722-0.833) | **13, 15, 15** | 9, 8, 10 | 275,549 |
+
+- **What held:** splitting by file and the second search each found more bugs, and the ranges don't overlap.
+- **What didn't:** V4D found no more than V4B, had almost the same false positives, and cost 2.3 times the tokens. Its checker ran out of budget in every trial and looked at fewer than half of the findings.
+- **The 27 false positives of V4D, read by hand:** 11 describe a bug in the key at a place the key doesn't list, 4 are unclear and 12 are mistakes. The score is not changed.
+- **Limits:** one app, one model, and an app that is famous enough to be in the model's training data.
+
+[`ANALYSIS.md`](ANALYSIS.md) explains why, in one page.
+
+### Practice results
+
+The rest of this section shows **development results on two practice apps with one main model** (Gemini 3.5 Flash-Lite, 3 trials). Both apps were used to improve the reviewer, so these are not the final numbers.
 
 ### First app: CaterCart (Express)
 
@@ -150,7 +170,7 @@ V0S and V3 missed different bugs, so V4 adds one part at a time to V0S:
 - **V4A**: V0S, plus plain code that looks up every exactly pinned package in the public [OSV](https://osv.dev) database. No extra model calls.
 - **V4B**: V4A, plus a second prompt per file that makes the model go through all 14 bug classes one by one before it answers.
 - **V4C**: V4B, plus a checker agent with read-only tools that tries to disprove each finding. It may delete one only if its quoted proof exists in the code.
-- **V4D**: V4C, but a deletion also needs a second opinion that names the step where the quoted code stops the attack. Final version.
+- **V4D**: V4C, but a deletion also needs a second opinion that names the step where the quoted code stops the attack. Final version. Its gain here did not repeat on the [final test](#final-test-an-app-it-had-never-seen).
 
 | Variant | Notes app: bugs found, of 12 | False positives, 3 trials | Tokens per run | False alarms on the clean notes app, per run | CaterCart: bugs found, of 12 |
 | --- | --- | --- | --- | --- | --- |
@@ -205,7 +225,7 @@ Each row is from development runs on a single task (D01):
 
 ## Tech stack
 
-- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (191 passing tests), **Streamlit** (dashboard, planned).
+- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (201 passing tests), **Streamlit** (dashboard, planned).
 - **LLMs:** Gemini + Groq `gpt-oss-120b` behind a unified, cached, retrying client.
 - **Target apps under review:** Node/Express + SQLite + EJS, and FastAPI + SQLite + Jinja2.
 - **Baseline tool:** Semgrep Community Edition, in its own virtual environment.
@@ -234,17 +254,20 @@ evals/
 scripts/
   run_one.py     # run a single task against one model
   compare.py     # compare two variants from saved results
+  prepare_heldout.py   # downloads and cleans the held-out app
   check_notes_app.py   # exercises the clean notes app
   check_notes_bugs.py  # proves the 12 planted bugs on 127.0.0.1
   loop.py        # optional build-and-eval automation (not needed to run anything)
 tasks/
   dev/           # dev tasks (YAML): D01-D08 small, D09 whole app, D10 clean app (CaterCart);
                  # D11-D18 small, D19 whole app, D20 clean app (notes)
+  heldout/       # H01: the final test, run once
 targets/
   catercart/         # deliberately-vulnerable practice app (12 bugs)
   catercart-fixed/   # clean copy, used only for the false alarm test (D10)
   notes-a/           # second practice app, FastAPI, 12 planted bugs
   notes-b/           # the same app without the planted bugs (D20)
+  retirement/        # held-out app, built locally by prepare_heldout.py, not committed
 data/
   known_vulns.json   # small local list, used by the V1-V3 dependency tool
   osv_snapshot.json  # saved OSV replies with their lookup date, used by V4
@@ -254,6 +277,8 @@ docs/
   SCORING.md             # vuln classes, finding schema, match rule, metrics
   catercart_ground_truth.md
   notes_ground_truth.md
+  heldout_ground_truth.md  # answer key for the final test
+  heldout_versions.md      # source, commit and what was removed
 results/
   v0_repaired.csv, v3.csv, v0s.csv   # results per variant, one row per run
   results.csv    # first batch: V2 on D01-D08 (its D09 rows are invalid)
@@ -262,10 +287,12 @@ results/
   groq_v0s.csv   # second model
   semgrep.csv    # Semgrep baseline
   notes.csv      # V0, V0S, V3 and V3L on the notes app
-  v4.csv         # V4A-V4C on both apps
+  v4.csv         # V4A-V4D on both practice apps
+  heldout.csv    # V0, V0S, V4B and V4D on the final test
   traces/        # per-run JSONL traces (generated locally, not committed)
   cache/         # LLM response cache
 tests/           # unit tests
+ANALYSIS.md      # one page: what the final test showed and why
 DECISIONS.md     # engineering decisions + reasoning
 PROGRESS.md      # progress log
 ```
@@ -321,10 +348,13 @@ python scripts/compare.py --csv results/v0_repaired.csv results/v0s.csv --model 
 - [x] Second practice app: the lesson holds beyond CaterCart
 - [x] Dependency check (V4A), second prompt (V4B) and checker agent (V4C)
 - [x] Second opinion before a deletion (V4D): final version
-- [ ] Held-out apps (e.g. OWASP Juice Shop) — next
+- [x] Final test on a held-out app (OWASP NodeGoat)
+- [x] Final analysis write-up
+- [ ] Review any folder with one command, using your own API key or a local model
+- [ ] One settings file for models, instructions and budgets
+- [ ] Dashboard: live progress, findings and settings
+- [ ] Open-source release: license, setup guide and example
 - [ ] Full ablation study, including V1 (agent without the verifier)
-- [ ] Streamlit results dashboard
-- [ ] Final analysis write-up
 
 ---
 
