@@ -144,11 +144,11 @@ Code that is only related to the topic is not proof.
 
 GROUP_CHECKER_SYSTEM_PROMPT: str = """You are checking a list of security findings that another reviewer reported. Each one may be right or wrong. Judge each one separately.
 Try to disprove each finding. The files they point to are included. The protection may be in another file, so use the tools to look for it when you need to, and ask for everything you need at once.
-Finish by calling submit_verdicts with one entry for every finding id, using one of these verdicts:
-- "false": you found code that proves the finding is wrong. Copy that code exactly as evidence, with its file and line numbers.
-- "real": you looked and the finding holds.
+Finish by calling submit_verdicts with one entry for every finding (F1, F2 and so on). Write the reason first, then one of these verdicts:
+- "disproved": you found code that proves the finding is wrong, so there is no bug. Copy that code exactly as evidence, with its file and line numbers.
+- "real": you looked and the bug is there.
 - "unsure": anything else.
-Never answer "false" because you suspect a protection exists. You must have seen it.
+Never answer "disproved" because you suspect a protection exists. You must have seen it.
 """
 
 APP_MAP_NOTE: str = """App map: a script copied these lines from the app. They show its routes, the checks that run before each route, and the code of those checks. You can quote them as evidence with their file and line numbers.
@@ -158,7 +158,7 @@ GROUP_SECOND_OPINION_SYSTEM_PROMPT: str = """One reviewer reported some security
 For each finding, decide whether the quoted code really proves it. The checker may be mistaken. Judge each one separately.
 First, describe step by step how an attacker would try to use the reported bug, including sending requests directly without using the app's own pages.
 Then say at which step the quoted code stops the attack, and how.
-Finish by calling submit_second_opinions with one entry for every finding id, using one of these verdicts:
+Finish by calling submit_second_opinions with one entry for every finding (F1, F2 and so on), using one of these verdicts:
 - "agree": the quoted code clearly stops the attack at a step you can name.
 - "disagree": the attack still works, or the quoted code does not stop it.
 - "unsure": anything else.
@@ -295,46 +295,46 @@ SUBMIT_SECOND_OPINION_SPEC: dict[str, Any] = {
 }
 
 
-def _list_spec(
-    name: str, description: str, list_name: str, item_spec: dict[str, Any]
-) -> dict[str, Any]:
-    """Return a tool spec that takes a list of `item_spec` objects, each with a finding id."""
-    item = item_spec["parameters"]
+def keyed_spec(spec: dict[str, Any], name: str, keys: list[str]) -> dict[str, Any]:
+    """Return a tool spec with one required answer per finding key, such as "F1".
+
+    A list with an id in each entry lost answers, because models left the id out.
+    """
+    item = spec["parameters"]
+    answer = {
+        "type": "object",
+        "properties": {
+            prop: {k: v for k, v in details.items() if k != "description"}
+            for prop, details in item["properties"].items()
+        },
+        "required": item["required"],
+    }
     return {
         "name": name,
-        "description": description,
+        "description": spec["description"],
         "parameters": {
             "type": "object",
-            "properties": {
-                list_name: {
-                    "type": "array",
-                    "description": "One entry for every finding id.",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "id": {"type": "integer", "description": "The finding's id."},
-                            **item["properties"],
-                        },
-                        "required": ["id", *item["required"]],
-                    },
-                },
-            },
-            "required": [list_name],
+            "properties": {key: answer for key in keys},
+            "required": list(keys),
         },
     }
 
 
-SUBMIT_VERDICTS_SPEC: dict[str, Any] = _list_spec(
-    "submit_verdicts",
-    "Submit a verdict for every finding. "
-    "A 'false' verdict needs file, line_start, line_end, and exact verbatim evidence.",
-    "verdicts",
-    SUBMIT_VERDICT_SPEC,
-)
-
-SUBMIT_SECOND_OPINIONS_SPEC: dict[str, Any] = _list_spec(
-    "submit_second_opinions",
-    "Submit your opinion on every finding: does the checker's quoted code prove it wrong?",
-    "opinions",
-    SUBMIT_SECOND_OPINION_SPEC,
-)
+# "disproved" replaces "false": models used "false" while explaining that the bug was real.
+GROUP_VERDICT_SPEC: dict[str, Any] = {
+    "description": (
+        "Submit one verdict for every finding. "
+        "A 'disproved' verdict needs file, line_start, line_end, and exact verbatim evidence."
+    ),
+    "parameters": {
+        "properties": {
+            "reason": {"type": "string"},
+            "verdict": {"type": "string", "enum": ["disproved", "real", "unsure"]},
+            **{
+                key: SUBMIT_VERDICT_SPEC["parameters"]["properties"][key]
+                for key in ("file", "line_start", "line_end", "evidence")
+            },
+        },
+        "required": ["reason", "verdict"],
+    },
+}

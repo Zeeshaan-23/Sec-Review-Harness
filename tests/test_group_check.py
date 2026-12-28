@@ -1,4 +1,4 @@
-"""Offline tests for agent/group_check.py and variants V5A and V5B."""
+"""Offline tests for agent/group_check.py and variants V5C and V5D."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from agent import group_check
-from agent.deps import run_v5a, run_v5b
+from agent.deps import run_v5c, run_v5d
 from agent.group_check import check_findings_grouped, group_findings
 from agent.llm import DailyLimitError, LLMResponse
 from agent.loop import AgentConfig
@@ -33,23 +33,22 @@ def _call(name: str, args: dict[str, Any], tokens: int = 10) -> LLMResponse:
 
 
 def _verdicts(*entries: dict[str, Any], tokens: int = 10) -> LLMResponse:
-    return _call("submit_verdicts", {"verdicts": list(entries)}, tokens)
+    answers = {f"F{e['id'] + 1}": {k: v for k, v in e.items() if k != "id"} for e in entries}
+    return _call("submit_verdicts", answers, tokens)
 
 
 def _opinions(*pairs: tuple[int, str]) -> LLMResponse:
     return _call(
         "submit_second_opinions",
         {
-            "opinions": [
-                {"id": i, "attack": "Send a script tag", "stopped_by": "Escaping", "verdict": v}
-                for i, v in pairs
-            ]
+            f"F{i + 1}": {"attack": "Send a script tag", "stopped_by": "Escaping", "verdict": v}
+            for i, v in pairs
         },
     )
 
 
 def _false(idx: int, **changes: Any) -> dict[str, Any]:
-    return {"id": idx, "verdict": "false", "reason": "Escaped", **GUARD_QUOTE, **changes}
+    return {"id": idx, "verdict": "disproved", "reason": "Escaped", **GUARD_QUOTE, **changes}
 
 
 def _two_findings() -> list[Finding]:
@@ -83,8 +82,8 @@ def test_one_conversation_and_drop_only_on_agree(tmp_path: Path) -> None:
         _false(0, reason=" "),
         {"id": 0, "verdict": "unsure", "reason": "?"},
         {"id": 0, "verdict": "maybe", "reason": "?"},
-        {"id": 0, "verdict": ["false"], "reason": "?"},
-        {"id": 7, "verdict": "false", "reason": "wrong id", **GUARD_QUOTE},
+        {"id": 0, "verdict": ["disproved"], "reason": "?"},
+        {"id": 0, "verdict": "false", "reason": "old word", **GUARD_QUOTE},
     ],
 )
 def test_keeps_finding_without_proof_and_skips_second_opinion(
@@ -95,6 +94,32 @@ def test_keeps_finding_without_proof_and_skips_second_opinion(
     result = check_findings_grouped([_sample_finding()], sandbox, client)
     assert len(result.kept_findings) == 1
     assert len(client.calls) == 1
+
+
+def test_asks_again_for_missing_verdicts_only(tmp_path: Path) -> None:
+    _root, _task, sandbox = _make_app(tmp_path)
+    client = _FakeLLMClient(
+        [
+            _verdicts({"id": 1, "verdict": "real", "reason": "x"}),
+            _verdicts({"id": 0, "verdict": "unsure", "reason": "y"}),
+        ]
+    )
+    result = check_findings_grouped(_two_findings(), sandbox, client)
+    assert [r["verdict"] for r in result.records] == ["unsure", "real"]
+    first, second = client.calls
+    assert (first[1] or [])[-1]["parameters"]["required"] == ["F1", "F2"]
+    assert [t["name"] for t in second[1] or []] == ["submit_verdicts"]
+    assert (second[1] or [])[0]["parameters"]["required"] == ["F1"]
+
+
+def test_text_only_reply_is_asked_to_submit(tmp_path: Path) -> None:
+    _root, _task, sandbox = _make_app(tmp_path)
+    client = _FakeLLMClient(
+        [LLMResponse(text="Looks real."), _verdicts({"id": 0, "verdict": "real", "reason": "x"})]
+    )
+    result = check_findings_grouped([_sample_finding()], sandbox, client)
+    assert result.records[0]["verdict"] == "real"
+    assert client.calls[1][0][-1]["role"] == "user"
 
 
 def test_keeps_finding_when_second_opinion_is_missing(tmp_path: Path) -> None:
@@ -150,7 +175,7 @@ def test_daily_limit_propagates(tmp_path: Path) -> None:
         )
 
 
-@pytest.mark.parametrize(("runner", "has_map"), [(run_v5a, False), (run_v5b, True)])
+@pytest.mark.parametrize(("runner", "has_map"), [(run_v5c, False), (run_v5d, True)])
 def test_variants_differ_only_in_the_map(tmp_path: Path, runner: Any, has_map: bool) -> None:
     repo_root, task, sandbox = _make_app(tmp_path)
     (sandbox.root / "package.json").unlink()
