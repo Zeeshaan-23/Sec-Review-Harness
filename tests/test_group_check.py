@@ -1,4 +1,4 @@
-"""Offline tests for agent/group_check.py and variants V5C and V5D."""
+"""Offline tests for agent/group_check.py and variants V5E and V5F."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from agent import group_check
-from agent.deps import run_v5c, run_v5d
+from agent.deps import run_v5e, run_v5f
 from agent.group_check import check_findings_grouped, group_findings
 from agent.llm import DailyLimitError, LLMResponse
 from agent.loop import AgentConfig
@@ -81,9 +81,6 @@ def test_one_conversation_and_drop_only_on_agree(tmp_path: Path) -> None:
         _false(0, evidence="return madeUpCode(value);"),
         _false(0, reason=" "),
         {"id": 0, "verdict": "unsure", "reason": "?"},
-        {"id": 0, "verdict": "maybe", "reason": "?"},
-        {"id": 0, "verdict": ["disproved"], "reason": "?"},
-        {"id": 0, "verdict": "false", "reason": "old word", **GUARD_QUOTE},
     ],
 )
 def test_keeps_finding_without_proof_and_skips_second_opinion(
@@ -122,14 +119,43 @@ def test_text_only_reply_is_asked_to_submit(tmp_path: Path) -> None:
     assert client.calls[1][0][-1]["role"] == "user"
 
 
-def test_keeps_finding_when_second_opinion_is_missing(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"id": 0, "reason": "no verdict given", **GUARD_QUOTE},
+        {"id": 0, "verdict": "maybe", "reason": "?"},
+        {"id": 0, "verdict": ["disproved"], "reason": "?"},
+        {"id": 0, "verdict": "false", "reason": "old word", **GUARD_QUOTE},
+    ],
+)
+def test_unusable_verdict_is_asked_again_then_kept(tmp_path: Path, entry: dict[str, Any]) -> None:
     _root, _task, sandbox = _make_app(tmp_path)
-    client = _FakeLLMClient([_verdicts(_false(0)), LLMResponse(text="agree")])
+    good = _verdicts({"id": 0, "verdict": "real", "reason": "x"})
+    result = check_findings_grouped(
+        [_sample_finding()], sandbox, _FakeLLMClient([_verdicts(entry), good])
+    )
+    assert result.records[0]["verdict"] == "real"
+
+    client = _FakeLLMClient([_verdicts(entry)] * 4)
+    result = check_findings_grouped([_sample_finding()], sandbox, client)
+    assert result.records[0]["verdict"] is None
+    assert len(result.kept_findings) == 1 and len(client.calls) == 4
+
+
+def test_missing_second_opinion_is_asked_again_then_kept(tmp_path: Path) -> None:
+    _root, _task, sandbox = _make_app(tmp_path)
+    text = LLMResponse(text="I agree with the checker.")
+    client = _FakeLLMClient([_verdicts(_false(0)), text, _opinions((0, "agree"))])
+    result = check_findings_grouped([_sample_finding()], sandbox, client)
+    assert result.kept_findings == []
+    assert "I agree with the checker." not in json.dumps(client.calls[2][0])
+
+    client = _FakeLLMClient([_verdicts(_false(0)), text, text])
     result = check_findings_grouped([_sample_finding()], sandbox, client)
     assert len(result.kept_findings) == 1
 
 
-def test_final_step_offers_only_submit(tmp_path: Path) -> None:
+def test_third_step_offers_only_submit(tmp_path: Path) -> None:
     _root, _task, sandbox = _make_app(tmp_path)
     look = _call("read_file", {"path": "guard.js"})
     client = _FakeLLMClient([look, look, _verdicts({"id": 0, "verdict": "real", "reason": "x"})])
@@ -175,7 +201,7 @@ def test_daily_limit_propagates(tmp_path: Path) -> None:
         )
 
 
-@pytest.mark.parametrize(("runner", "has_map"), [(run_v5c, False), (run_v5d, True)])
+@pytest.mark.parametrize(("runner", "has_map"), [(run_v5e, False), (run_v5f, True)])
 def test_variants_differ_only_in_the_map(tmp_path: Path, runner: Any, has_map: bool) -> None:
     repo_root, task, sandbox = _make_app(tmp_path)
     (sandbox.root / "package.json").unlink()

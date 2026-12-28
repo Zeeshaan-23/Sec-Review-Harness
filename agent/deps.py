@@ -493,7 +493,7 @@ def _run_v4(
     http_client: httpx.Client | None = None,
 ) -> RunResult:
     """Shared runner for V4A (single pass + OSV), V4B (two passes + OSV), V4C (+ checker), V4D (+ second opinion),
-    V5C (V4B + grouped checker and second opinion), V5D (V5C + app map).
+    V5E (V4B + grouped checker and second opinion), V5F (V5E + app map).
     """
     cfg = config or AgentConfig()
     repo_root = (
@@ -754,7 +754,7 @@ def run_v4d(
     )
 
 
-def run_v5c(
+def run_v5e(
     task: Task,
     client: LLMClient,
     config: AgentConfig | None = None,
@@ -762,7 +762,7 @@ def run_v5c(
     snapshot_path: Path | None = None,
     http_client: httpx.Client | None = None,
 ) -> RunResult:
-    """Run variant V5C: V4B, then check findings in groups, with a grouped second opinion."""
+    """Run variant V5E: V4B, then check findings in groups, with a grouped second opinion."""
     return _run_v4(
         task,
         client,
@@ -774,7 +774,7 @@ def run_v5c(
     )
 
 
-def run_v5d(
+def run_v5f(
     task: Task,
     client: LLMClient,
     config: AgentConfig | None = None,
@@ -782,7 +782,7 @@ def run_v5d(
     snapshot_path: Path | None = None,
     http_client: httpx.Client | None = None,
 ) -> RunResult:
-    """Run variant V5D: V5C, but the checker also gets a map of routes and their checks."""
+    """Run variant V5F: V5E, but the checker also gets a map of routes and their checks."""
     return _run_v4(
         task,
         client,

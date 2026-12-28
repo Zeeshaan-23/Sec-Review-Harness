@@ -1,4 +1,4 @@
-"""Grouped checker for V5C and V5D: judge several findings in one conversation.
+"""Grouped checker for V5E and V5F: judge several findings in one conversation.
 
 V4D checked one finding at a time and sent the same files again and again. Here, findings
 from the same or neighbouring files share one conversation. The rules for crossing a
@@ -7,6 +7,7 @@ finding off are the same as in V4D: a real quote, and a second opinion that agre
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 
 from agent.check import (
     CHECKER_TOOLS,
+    SECOND_OPINION_VERDICTS,
     CheckResult,
     _clean_opinion,
     _extract_evidence_dict,
@@ -37,7 +39,8 @@ from agent.tools import Sandbox, SandboxError
 
 GROUP_MAX_FINDINGS = 8
 GROUP_MAX_LINES = 600
-GROUP_MAX_STEPS = 3
+GROUP_MAX_STEPS = 3  # Then one more request, only if a verdict is still missing.
+OPINION_ATTEMPTS = 2
 VERDICTS = {"disproved": "false", "real": "real", "unsure": "unsure"}
 # The limit grows with the number of findings, so a bigger app gets a bigger budget.
 MIN_TOKEN_LIMIT = 40000
@@ -129,14 +132,32 @@ def build_group_opinion_prompt(
     )
 
 
-def _entries(resp: LLMResponse, tool: str, indexes: list[int]) -> dict[int, dict[str, Any]]:
-    """Return the answer given for each finding, leaving out missing or malformed ones."""
+def _entries(
+    resp: LLMResponse, tool: str, indexes: list[int], allowed: Collection[str]
+) -> dict[int, dict[str, Any]]:
+    """Return the answers that hold an allowed verdict. The rest count as missing."""
     tc = _find_tool_call(resp, tool)
     args = tc.get("args") if tc is not None else None
     if not isinstance(args, dict):
         return {}
+    entries = {idx: args.get(_key(idx)) for idx in indexes}
     return {
-        idx: args[_key(idx)] for idx in indexes if isinstance(args.get(_key(idx)), dict)
+        idx: entry
+        for idx, entry in entries.items()
+        if isinstance(entry, dict)
+        and isinstance(entry.get("verdict"), str)
+        and entry["verdict"] in allowed
+    }
+
+
+def _ask_again(tool: str, indexes: list[int]) -> dict[str, Any]:
+    names = ", ".join(_key(idx) for idx in indexes)
+    return {
+        "role": "user",
+        "content": (
+            f"Call `{tool}` now with an answer for each of these: {names}. "
+            "Every answer needs a `verdict`."
+        ),
     }
 
 
@@ -164,30 +185,26 @@ def _ask_for_verdicts(
     indexes = [idx for idx, _finding in group.items]
     answers: dict[int, dict[str, Any]] = {}
     submit_now = False
-    for step in range(1, GROUP_MAX_STEPS + 1):
+    for step in range(1, GROUP_MAX_STEPS + 2):
         missing = [idx for idx in indexes if idx not in answers]
         verdict_spec = keyed_spec(
             GROUP_VERDICT_SPEC, "submit_verdicts", [_key(idx) for idx in missing]
         )
-        is_final = step == GROUP_MAX_STEPS
-        submit_now = submit_now or is_final
+        is_final = step == GROUP_MAX_STEPS + 1
+        submit_now = submit_now or step >= GROUP_MAX_STEPS
         if submit_now:
-            names = ", ".join(_key(idx) for idx in missing)
-            messages.append(
-                {
-                    "role": "user",
-                    "content": f"Call `submit_verdicts` now with a verdict for each of these: {names}.",
-                }
-            )
+            messages.append(_ask_again("submit_verdicts", missing))
         tools = [verdict_spec] if submit_now else [*CHECKER_TOOLS, verdict_spec]
         # Let DailyLimitError and other API errors propagate, as in V4B.
         resp = client.chat(messages, tools=tools, temperature=temperature)
         _add_usage(result, resp)
         _append_assistant_message(messages, resp)
-        answers.update(_entries(resp, "submit_verdicts", missing))
+        answers.update(_entries(resp, "submit_verdicts", missing, VERDICTS))
         done = is_final or len(answers) == len(indexes)
         # Stop offering look-ups once the model has started answering or used no tool.
-        submit_now = bool(answers) or not resp.tool_calls
+        submit_now = (
+            _find_tool_call(resp, "submit_verdicts") is not None or not resp.tool_calls
+        )
 
         tool_results: list[dict[str, Any]] = []
         for number, tc in enumerate([] if done else resp.tool_calls):
@@ -236,8 +253,7 @@ def _check_group(
     claims: list[tuple[int, Finding, str, dict[str, Any]]] = []
     for idx, finding in group.items:
         entry = verdicts.get(idx, {})
-        raw_verdict = entry.get("verdict")
-        verdict = VERDICTS.get(raw_verdict) if isinstance(raw_verdict, str) else None
+        verdict = VERDICTS[entry["verdict"]] if entry else None
         raw_reason = entry.get("reason")
         reason = raw_reason.strip() if isinstance(raw_reason, str) else ""
         record: dict[str, Any] = {
@@ -263,21 +279,29 @@ def _check_group(
         return records
 
     indexes = [idx for idx, *_rest in claims]
-    opinion_spec = keyed_spec(
-        SUBMIT_SECOND_OPINION_SPEC, "submit_second_opinions", [_key(idx) for idx in indexes]
-    )
-    resp = client.chat(
-        [
-            {"role": "system", "content": GROUP_SECOND_OPINION_SYSTEM_PROMPT},
-            {"role": "user", "content": build_group_opinion_prompt(claims, sandbox)},
-        ],
-        tools=[opinion_spec],
-        temperature=temperature,
-    )
-    _add_usage(result, resp)
-    if trace_path is not None:
-        _write_trace_step(trace_path, step=GROUP_MAX_STEPS + 1, resp=resp, tool_results=[])
-    opinions = _entries(resp, "submit_second_opinions", indexes)
+    opinions: dict[int, dict[str, Any]] = {}
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": GROUP_SECOND_OPINION_SYSTEM_PROMPT},
+        {"role": "user", "content": build_group_opinion_prompt(claims, sandbox)},
+    ]
+    for attempt in range(1, OPINION_ATTEMPTS + 1):
+        missing = [idx for idx in indexes if idx not in opinions]
+        opinion_spec = keyed_spec(
+            SUBMIT_SECOND_OPINION_SPEC, "submit_second_opinions", [_key(idx) for idx in missing]
+        )
+        resp = client.chat(messages, tools=[opinion_spec], temperature=temperature)
+        _add_usage(result, resp)
+        if trace_path is not None:
+            step = GROUP_MAX_STEPS + 1 + attempt
+            _write_trace_step(trace_path, step=step, resp=resp, tool_results=[])
+        opinions.update(
+            _entries(resp, "submit_second_opinions", missing, SECOND_OPINION_VERDICTS)
+        )
+        if len(opinions) == len(indexes):
+            break
+        # Start again from the same prompt, so the first reply can't sway the next one.
+        still_missing = [idx for idx in indexes if idx not in opinions]
+        messages = [*messages[:2], _ask_again("submit_second_opinions", still_missing)]
     for idx in indexes:
         opinion = _clean_opinion(opinions.get(idx))
         records[idx]["second_opinion"] = opinion

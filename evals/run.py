@@ -13,7 +13,7 @@ import subprocess
 import sys
 from typing import Any, Callable
 
-from agent.deps import run_v4a, run_v4b, run_v4c, run_v4d, run_v5c, run_v5d
+from agent.deps import run_v4a, run_v4b, run_v4c, run_v4d, run_v5e, run_v5f
 from agent.llm import DailyLimitError, LLMClient, PROVIDERS, get_client
 from agent.loop import AgentConfig, run_agent
 from agent.schema import Task, load_tasks
@@ -35,8 +35,8 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "V4B": {"runner": "v4b"},
     "V4C": {"runner": "v4c"},
     "V4D": {"runner": "v4d"},
-    "V5C": {"runner": "v5c"},
-    "V5D": {"runner": "v5d"},
+    "V5E": {"runner": "v5e"},
+    "V5F": {"runner": "v5f"},
 }
 
 # These variants write the target folder name into the prompt. On a clean task a name
@@ -502,10 +502,10 @@ def run_eval(
                             result = run_v4c(task, client, cfg)
                         elif variant_cfg.get("runner") == "v4d":
                             result = run_v4d(task, client, cfg)
-                        elif variant_cfg.get("runner") == "v5c":
-                            result = run_v5c(task, client, cfg)
-                        elif variant_cfg.get("runner") == "v5d":
-                            result = run_v5d(task, client, cfg)
+                        elif variant_cfg.get("runner") == "v5e":
+                            result = run_v5e(task, client, cfg)
+                        elif variant_cfg.get("runner") == "v5f":
+                            result = run_v5f(task, client, cfg)
                         elif variant_cfg.get("runner") == "split":
                             split_limit = variant_cfg.get("max_tokens_total")
                             if split_limit is not None:
