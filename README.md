@@ -5,6 +5,8 @@
 This project answers a simple question with real numbers: *can a large language model act as an automated web-app security reviewer, and how reliably?* Instead of wiring an LLM to a prompt and eyeballing the output, it treats the agent as a system to be **measured** — scored on precision, recall, hallucination rate, cost, and latency against apps with a known set of planted bugs.
 
 > **Result:** on an app it was never tuned on (OWASP NodeGoat, 18 known bugs), the final version found **13, 15 and 15 bugs** in three trials, with 9, 8 and 10 false positives. See the [final test](#final-test-an-app-it-had-never-seen) and the one-page [analysis](ANALYSIS.md).
+>
+> **Status:** Level 1 is still open. A cheaper version, V5F, has passed on the practice apps and still needs a [new unseen test](#after-the-final-test-v5-and-v6).
 
 ---
 
@@ -99,7 +101,7 @@ The reviewer was frozen, the answer key was committed, and only then was the tes
 | V0: whole app in one prompt | 0.278 (0.222-0.389) | 7, 4, 4 | 0, 0, 0 | 33,086 |
 | V0S: one prompt per file | 0.648 (0.611-0.667) | 11, 12, 12 | 1, 2, 3 | 52,550 |
 | V4B: V0S + package lookup + second search | 0.796 (0.722-0.833) | 13, 15, 15 | 9, 8, 11 | 119,168 |
-| **V4D (final)**: V4B + checker + second opinion | **0.796** (0.722-0.833) | **13, 15, 15** | 9, 8, 10 | 275,549 |
+| **V4D (final version at that time)**: V4B + checker + second opinion | **0.796** (0.722-0.833) | **13, 15, 15** | 9, 8, 10 | 275,549 |
 
 - **What held:** splitting by file and the second search each found more bugs, and the ranges don't overlap.
 - **What didn't:** V4D found no more than V4B, had almost the same false positives, and cost 2.3 times the tokens. Its checker ran out of budget in every trial and looked at fewer than half of the findings.
@@ -107,6 +109,24 @@ The reviewer was frozen, the answer key was committed, and only then was the tes
 - **Limits:** one app, one model, and an app that is famous enough to be in the model's training data.
 
 [`ANALYSIS.md`](ANALYSIS.md) explains why, in one page.
+
+### After the final test: V5 and V6
+
+V4D's checker sent the same files again for every finding and ran out of budget. V5 fixes that. The rule for keeping it was written in [`DECISIONS.md`](DECISIONS.md) before its first score. These are **practice results**, 12 runs per version: two apps with planted bugs and their two clean copies, 3 trials each.
+
+| Variant | Bugs found, all runs | False positives, all runs | Tokens per run | Compared with V4B |
+| --- | --- | --- | --- | --- |
+| V4B | 63 | 5 | 69,317 | 1.00x |
+| V4D | 63 | 3 | 125,632 | 1.81x |
+| **V5F**: groups of findings + app map + asking again for missing verdicts | **63** | **2** | **96,702** | **1.40x** |
+
+- **What is shown:** V5F finds the same bugs as V4D for 23% fewer tokens, and its checker judged all 73 findings.
+- **What is not shown:** that it raises fewer false alarms. One fewer is too small a difference.
+- **App map:** plain code lists every route and the login checks that run before it, so the checker can see protection in other files.
+- **Still open:** V5E (V5F without the map) is only half scored, so it isn't known yet if the map helps.
+- **V6** adds one request that merges reports of the same bug. It is built and tested with a fake model, but **not scored yet**.
+
+NodeGoat is now a practice app. Its final-test score above stays as it is. The next unseen test is a different app.
 
 ### Practice results
 
@@ -187,7 +207,7 @@ None of the V4 variants raised a false alarm on the clean CaterCart copy. V4B's 
 - **Two bugs are still missed by every V4 run with Gemini so far**: unlimited guesses for a password reset code, and an admin check that lets logged-out visitors through.
 - **Known limit:** V4A checks only exact versions. CaterCart has 9 packages with version ranges, and those are skipped, not proven safe.
 
-The rule for V4D was set before its first run, V4D passed it, and it is the final version. Total false alarms on the two notes copies fell from 5 (V4B) to 3 (V4D). That is not proven, because the ranges overlap, and it costs about 2.4 times V4B's tokens. The second opinion also wrongly kept one false alarm that the checker had disproved.
+The rule for V4D was set before its first run, V4D passed it, and it became the version used in the final test. Total false alarms on the two notes copies fell from 5 (V4B) to 3 (V4D). That is not proven, because the ranges overlap, and it costs about 2.4 times V4B's tokens. The second opinion also wrongly kept one false alarm that the checker had disproved.
 
 ### Compared with Semgrep
 
@@ -225,7 +245,7 @@ Each row is from development runs on a single task (D01):
 
 ## Tech stack
 
-- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (201 passing tests), **Streamlit** (dashboard, planned).
+- **Python 3.14**, `pydantic` (schemas), `PyYAML` (task files), `pytest` (235 passing tests), **Streamlit** (dashboard, planned).
 - **LLMs:** Gemini + Groq `gpt-oss-120b` behind a unified, cached, retrying client.
 - **Target apps under review:** Node/Express + SQLite + EJS, and FastAPI + SQLite + Jinja2.
 - **Baseline tool:** Semgrep Community Edition, in its own virtual environment.
@@ -243,8 +263,11 @@ agent/
   loop.py        # the agent loop + guards + JSONL traces
   split.py       # V3: a fresh agent review for each file, then merge
   verify.py      # citation verifier (anti-hallucination)
-  deps.py        # V4A-V4D runner + dependency check against OSV
+  deps.py        # V4A-V6 runner + dependency check against OSV
   check.py       # V4C/V4D: checker agent and second opinion
+  group_check.py # V5E/V5F: checks findings in groups
+  app_map.py     # V5F: routes and the checks that protect them
+  merge.py       # V6: merges reports of the same bug
 evals/
   score.py       # scorer + match rule + metrics
   run.py         # resumable batch runner + summary tables
@@ -252,6 +275,7 @@ evals/
   semgrep_baseline.py  # runs and scores Semgrep
   semgrep_map.yaml     # Semgrep rules/CWEs -> the 14 classes
 scripts/
+  review.py      # review any app folder and write a report
   run_one.py     # run a single task against one model
   compare.py     # compare two variants from saved results
   prepare_heldout.py   # downloads and cleans the held-out app
@@ -288,7 +312,9 @@ results/
   semgrep.csv    # Semgrep baseline
   notes.csv      # V0, V0S, V3 and V3L on the notes app
   v4.csv         # V4A-V4D on both practice apps
+  v5.csv         # V5 versions on both practice apps
   heldout.csv    # V0, V0S, V4B and V4D on the final test
+  reviews/       # reports from review.py (generated locally, not committed)
   traces/        # per-run JSONL traces (generated locally, not committed)
   cache/         # LLM response cache
 tests/           # unit tests
@@ -317,18 +343,22 @@ pip install -r requirements.txt
 # 4. Run the test suite
 python -m pytest
 
-# 5. Run the agent on one task
+# 5. Review your own app. It is only read, never changed.
+#    Its code is sent to the model's provider. .env files are left out.
+python scripts/review.py path/to/your/app
+
+# 6. Run the agent on one task
 python scripts/run_one.py --task D01 --model groq
 
-# 6. Run a batch: every dev task, 3 trials (re-run the same command to resume)
+# 7. Run a batch: every dev task, 3 trials (re-run the same command to resume)
 python -m evals.run --split dev --models gemini-lite --trials 3 --variant V0S --out results/my_run.csv
 
-# 7. Optional: the Semgrep baseline, in its own environment (Windows paths)
+# 8. Optional: the Semgrep baseline, in its own environment (Windows paths)
 python -m venv .venv-semgrep
 .\.venv-semgrep\Scripts\python.exe -m pip install semgrep
 python -m evals.semgrep_baseline --out results/my_semgrep.csv
 
-# 8. Compare two variants from saved results (no model calls)
+# 9. Compare two variants from saved results (no model calls)
 python scripts/compare.py --csv results/v0_repaired.csv results/v0s.csv --model gemini-3.5-flash-lite --a V0 --b V0S --tasks D09
 ```
 
@@ -347,10 +377,19 @@ python scripts/compare.py --csv results/v0_repaired.csv results/v0s.csv --model 
 - [x] False alarm test on a clean app
 - [x] Second practice app: the lesson holds beyond CaterCart
 - [x] Dependency check (V4A), second prompt (V4B) and checker agent (V4C)
-- [x] Second opinion before a deletion (V4D): final version
+- [x] Second opinion before a deletion (V4D)
 - [x] Final test on a held-out app (OWASP NodeGoat)
 - [x] Final analysis write-up
-- [ ] Review any folder with one command, using your own API key or a local model
+- [x] Checker that works in groups, with an app map (V5F), scored on the practice apps
+- [x] Review any folder with one command, using your own API key
+
+**Left before Level 1 is complete** (details in [`PROGRESS.md`](PROGRESS.md))
+- [ ] Score V6 and finish V5E, then freeze the reviewer
+- [ ] One test on a new unseen app, with a second AI model too
+- [ ] Final report and analysis
+
+**Level 2**
+- [ ] Support for local models
 - [ ] One settings file for models, instructions and budgets
 - [ ] Dashboard: live progress, findings and settings
 - [ ] Open-source release: license, setup guide and example

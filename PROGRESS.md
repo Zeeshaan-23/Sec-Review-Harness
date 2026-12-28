@@ -121,5 +121,25 @@
 - Checked V4D's 27 false positives by hand: 11 describe a bug in the key at an unlisted place, 4 are unclear, 12 are mistakes.
 - Wrote `ANALYSIS.md` and updated `README.md` and `DECISIONS.md`.
 
-### Next
-- Level 2: let other people run the reviewer on their own code, with their own API key or a local model.
+### Level 1 reopened, same day
+- Decided that Level 1 is not complete yet. The reviewer should cost less, raise fewer false alarms and pass a second unseen test.
+- Built and scored V5 on the practice apps. V5F passed the rule: 63 bugs like V4D, 2 false alarms against 3, 23% fewer tokens, and all 73 findings checked.
+- Two harness bugs on the way: the model left out finding ids, and then left out verdicts. Named answers and one more request fixed both.
+- Built V6, which merges reports of the same bug. Not scored yet, because the daily Gemini limit ran out.
+- Added `scripts/review.py`, one command that reviews any folder. It works on the notes app with saved answers. It has not reviewed a new app yet.
+- All 235 pytest tests passing.
+
+## Level 1 finish line
+Level 1 is complete when every box is ticked.
+
+- [x] A version that finds at least as many bugs as V4D, with no more false alarms, for at most 1.5 times V4B's tokens on the practice apps (V5F)
+- [x] One command that reviews any folder
+- [ ] V6 scored on the practice apps and on NodeGoat, V5E finished, and one version chosen by the rules in `DECISIONS.md`
+- [ ] Reviewer frozen, answer key locked, then one test on a new unseen app (RESTaurant API)
+- [ ] The same unseen test with a second AI model
+- [ ] README, `ANALYSIS.md` and the Level 1 report updated with the new results
+- [ ] I can explain the main decisions without notes
+
+A bad score on the unseen test does not block Level 1. It gets reported as it is, like the first one.
+
+After that comes Level 2: let other people run the reviewer on their own code, with their own API key or a local model.
