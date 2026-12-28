@@ -139,4 +139,7 @@
 - Why: both real bugs lost in V4C had a genuine quote and wrong reasoning.
 - Rejected: only labelling doubtful findings, and removing the checker.
 - Rule set before the first run: V4D stays only if it finds at least as many bugs as V4B in every trial on D19 and D09. Otherwise V4B is final.
+- Result: V4D passed the rule and is the final version. Notes app 10, 10, 10 (2 false positives, 167,749 tokens per run); clean notes app 1, 0, 0; CaterCart 11, 11, 11. Total false alarms on the two notes copies fell from 5 (V4B) to 3 (V4D), which is not proven because the ranges overlap. It kept both real bugs that V4C deleted, and wrongly kept one false alarm that the checker had disproved.
+- Cost and reason: it costs about 2.4 times V4B's tokens (167,749 vs 71,030). Kept anyway because a false alarm costs a person's time to check.
+- Status: the reviewer is now frozen until the held-out test is done.
 - Trade-off (to review): I wrote this prompt after seeing how V4C failed, so a good score on these two apps is weak proof. The held-out apps are the real test.

@@ -100,3 +100,19 @@
 - Apply the V4D rule, then stop adding features.
 - Review the DECISIONS entries marked "(to review)".
 - Prepare the held-out apps and run the final version on them once.
+
+## 2026-12-28
+### Done
+- Finished V4C trial 3 on CaterCart (11, 11, 11).
+- Ran V4D on both apps: notes app 10, 10, 10 (2 false positives, 167,749 tokens per run), clean notes app 1, 0, 0, CaterCart 11, 11, 11.
+- Applied the V4D rule set before the first run: V4D passed and is the final version. Froze the reviewer until the held-out test is done.
+- Updated `README.md`, `DECISIONS.md` and `PROGRESS.md`.
+
+### Found
+- V4D kept both real bugs that V4C had deleted.
+- Total false alarms on the two notes copies fell from 5 (V4B) to 3 (V4D); not proven because the ranges overlap.
+- V4D costs about 2.4 times V4B's tokens, and its second opinion wrongly kept one false alarm that the checker had disproved.
+- V4D's first trial on both notes copies is marked `partial`, like V4B's.
+
+### Next
+- Prepare the held-out app.

@@ -150,23 +150,24 @@ V0S and V3 missed different bugs, so V4 adds one part at a time to V0S:
 - **V4A**: V0S, plus plain code that looks up every exactly pinned package in the public [OSV](https://osv.dev) database. No extra model calls.
 - **V4B**: V4A, plus a second prompt per file that makes the model go through all 14 bug classes one by one before it answers.
 - **V4C**: V4B, plus a checker agent with read-only tools that tries to disprove each finding. It may delete one only if its quoted proof exists in the code.
-- **V4D**: V4C, but a deletion also needs a second opinion that names the step where the quoted code stops the attack. Built, not scored yet.
+- **V4D**: V4C, but a deletion also needs a second opinion that names the step where the quoted code stops the attack. Final version.
 
 | Variant | Notes app: bugs found, of 12 | False positives, 3 trials | Tokens per run | False alarms on the clean notes app, per run | CaterCart: bugs found, of 12 |
 | --- | --- | --- | --- | --- | --- |
 | V0S | 8, 8, 8 | 1 | 30,147 | 1, 0, 1 | 11, 10, 11 |
 | V4A | 9, 9, 9 | 1 | 30,147 | 0, 0, 1 | 11, 10, 11 |
-| V4B | **10, 10, 10** | 3 | 71,030 | 1, 0, 1 | 11, 11, 11 |
-| V4C | 8, 10, 10 | 2 | 165,735 | 0, 0, 0 | 11, 11 (third trial pending) |
+| V4B | 10, 10, 10 | 3 | 71,030 | 1, 0, 1 | 11, 11, 11 |
+| V4C | 8, 10, 10 | 2 | 165,735 | 0, 0, 0 | 11, 11, 11 |
+| **V4D (final)** | **10, 10, 10** | 2 | 167,749 | 1, 0, 0 | **11, 11, 11** |
 
-None of the V4 variants raised a false alarm on the clean CaterCart copy (V4C: 2 of 3 trials so far). V4B's first trial on both notes copies is marked `partial`, because at least one second-pass reply was not valid JSON.
+None of the V4 variants raised a false alarm on the clean CaterCart copy. V4B's and V4D's first trial on both notes copies is marked `partial`, because at least one second-pass reply was not valid JSON.
 
 - **The second prompt helped where more context didn't.** V4B finds the server-side request forgery bug in every trial. V0S had already been shown that file and reported nothing.
-- **A real quote is not proof.** V4C deleted 5 findings. Three were real mistakes, and two were real bugs. In both bad cases the quoted code existed, so the quote check passed, but it didn't stop the attack. V4D tests a fix for this.
+- **A real quote is not proof.** V4C deleted 5 findings. Three were real mistakes, and two were real bugs. In both bad cases the quoted code existed, so the quote check passed, but it didn't stop the attack. V4D fixes this: it kept both of those bugs.
 - **Two bugs are still missed by every V4 run with Gemini so far**: unlimited guesses for a password reset code, and an admin check that lets logged-out visitors through.
 - **Known limit:** V4A checks only exact versions. CaterCart has 9 packages with version ranges, and those are skipped, not proven safe.
 
-The rule for V4D was set before its first run: it stays only if it finds at least as many bugs as V4B in every trial on both apps. Otherwise V4B is the final version.
+The rule for V4D was set before its first run, V4D passed it, and it is the final version. Total false alarms on the two notes copies fell from 5 (V4B) to 3 (V4D). That is not proven, because the ranges overlap, and it costs about 2.4 times V4B's tokens. The second opinion also wrongly kept one false alarm that the checker had disproved.
 
 ### Compared with Semgrep
 
@@ -319,9 +320,9 @@ python scripts/compare.py --csv results/v0_repaired.csv results/v0s.csv --model 
 - [x] False alarm test on a clean app
 - [x] Second practice app: the lesson holds beyond CaterCart
 - [x] Dependency check (V4A), second prompt (V4B) and checker agent (V4C)
-- [ ] Second opinion before a deletion (V4D): built, evals next
+- [x] Second opinion before a deletion (V4D): final version
+- [ ] Held-out apps (e.g. OWASP Juice Shop) — next
 - [ ] Full ablation study, including V1 (agent without the verifier)
-- [ ] Held-out apps (e.g. OWASP Juice Shop)
 - [ ] Streamlit results dashboard
 - [ ] Final analysis write-up
 
